@@ -125,10 +125,15 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ code page (CODEPAGE 0x0042) → charset decode (globals + sheet names)
 
 ### 6.3 Cells
-- ◐ LABELSST → shared-string cell; NUMBER / RK / MULRK / BOOLERR / BLANK /
-  LABEL pending M2
-- ◐ row/col bounds validation (LABELSST column checked against the BIFF8
-  A..IV grid; other cell records pending)
+- ◐ LABELSST → shared-string cell (✅ M1)
+- ✅ NUMBER (0x0203) → numeric cell, shortest round-trip double text
+- ✅ RK (0x027E) → numeric cell (30-bit integer/double + ÷100 flag)
+- ✅ MULRK (0x00BD) → one numeric cell per RkRec, colLast validated
+- ✅ BOOLERR (0x0205) → boolean or error code cell (a non-Boolean value
+  with fError=0 degrades to an error cell, per the §2.5.10 note)
+- ◐ BLANK / MULBLANK pending M2 (blank cells are skipped on write)
+- ✅ row/col bounds validation on all decoded cell records (BIFF8 A..IV grid)
+- ☐ LABEL (0x0204) pending M2
 - ☐ merged cells
 - ☐ FORMULA + RPN (M3)
 - ☐ shared/array formulas (M3)

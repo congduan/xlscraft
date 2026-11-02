@@ -91,6 +91,17 @@ worksheet.
 **Plan:** read `WsBool` when the sheet metadata batch lands and decide whether
 to preserve or skip dialog sheets.
 
+### MULRK accepts a single entry with colFirst == colLast
+
+[MS-XLS] §2.4.175 requires colLast > colFirst (and colFirst ≤ 254), but
+rejecting the degenerate single-entry form would fail files written by
+lenient producers. The entry-count equation (colLast - colFirst == count-1)
+is still enforced, and colFirst ≥ 255 is caught by the shared A..IV grid
+check.
+
+**Plan:** permanent compatibility rule; tighten only if a real corpus
+documents a consumer that relies on the distinction.
+
 ### XML control characters become U+FFFD
 
 XML 1.0 cannot represent C0/C1 control characters, DEL, surrogates, or the
