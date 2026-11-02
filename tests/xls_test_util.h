@@ -231,6 +231,33 @@ inline Bytes ErrorCell(uint16_t row, uint16_t col, uint16_t xf, uint8_t code) {
   return payload;
 }
 
+// BLANK ([MS-XLS] §2.4.20): a Cell structure and nothing else.
+inline Bytes BlankCell(uint16_t row, uint16_t col, uint16_t xf) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  return payload;
+}
+
+// MULBLANK ([MS-XLS] §2.4.174): rw, colFirst, one IXFCell per column, then
+// colLast. Each entry occupies one consecutive column starting at colFirst.
+inline Bytes MulBlankCell(uint16_t row, uint16_t col_first,
+                          const std::vector<uint16_t>& xfs) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col_first);
+  for (const uint16_t xf : xfs) {
+    Put16(payload, xf);
+  }
+  uint16_t col_last = col_first;
+  if (!xfs.empty()) {
+    col_last = static_cast<uint16_t>(col_first + xfs.size() - 1);
+  }
+  Put16(payload, col_last);
+  return payload;
+}
+
 // XF ([MS-XLS] §2.4.173): ifnt, ifmt, then the flag word. The alignment and
 // border body is padded to the 20-byte record Excel writes but stays zero.
 inline Bytes XfPayload(uint16_t font_index, uint16_t format_index,

@@ -215,6 +215,72 @@ TEST(M2CellTest, LabelStringPastEndIsError) {
   EXPECT_NE(workbook.error().message.find("out of bounds"), std::string::npos);
 }
 
+TEST(M2CellTest, DecodesBlankPlaceholder) {
+  auto workbook = ParseOneSheet({{kRecBlank, test::BlankCell(2, 3, 5)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
+  const model::Cell& cell = workbook->sheets[0].cells[0];
+  EXPECT_EQ(cell.row, 2);
+  EXPECT_EQ(cell.col, 3);
+  EXPECT_EQ(cell.xf_index, 5);
+  EXPECT_TRUE(std::holds_alternative<model::Blank>(cell.value));
+}
+
+TEST(M2CellTest, DecodesMulBlankIntoOneCellPerEntry) {
+  auto workbook =
+      ParseOneSheet({{kRecMulBlank, test::MulBlankCell(4, 2, {1, 2, 3})}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::vector<model::Cell>& cells = workbook->sheets[0].cells;
+  ASSERT_EQ(cells.size(), 3u);
+  for (size_t i = 0; i < cells.size(); ++i) {
+    EXPECT_EQ(cells[i].row, 4);
+    EXPECT_EQ(cells[i].col, 2 + i);
+    EXPECT_EQ(cells[i].xf_index, i + 1);
+    EXPECT_TRUE(std::holds_alternative<model::Blank>(cells[i].value));
+  }
+}
+
+TEST(M2CellTest, BlankTooShortIsError) {
+  auto workbook = ParseOneSheet({{kRecBlank, Bytes(5, 0x00)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("BLANK"), std::string::npos);
+  EXPECT_NE(workbook.error().message.find("too short"), std::string::npos);
+}
+
+TEST(M2CellTest, MulBlankTooShortIsError) {
+  auto workbook = ParseOneSheet({{kRecMulBlank, Bytes(5, 0x00)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("MULBLANK"), std::string::npos);
+  EXPECT_NE(workbook.error().message.find("too short"), std::string::npos);
+}
+
+TEST(M2CellTest, MulBlankTruncatedArrayIsError) {
+  // 4-byte header + 3 bytes cannot hold a whole IXFCell array.
+  auto workbook = ParseOneSheet({{kRecMulBlank, Bytes(9, 0x00)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("MULBLANK"), std::string::npos);
+  EXPECT_NE(workbook.error().message.find("truncated"), std::string::npos);
+}
+
+TEST(M2CellTest, MulBlankColLastMismatchIsError) {
+  // One IXFCell at column 3 must carry colLast = 3 ([MS-XLS] §2.4.174).
+  Bytes payload;
+  Put16(payload, 0);  // row
+  Put16(payload, 3);  // colFirst
+  Put16(payload, 0);  // ixfe
+  Put16(payload, 4);  // colLast disagrees with the single entry
+  auto workbook = ParseOneSheet({{kRecMulBlank, std::move(payload)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("colLast"), std::string::npos);
+}
+
+TEST(M2CellTest, MulBlankColumnOutsideGridIsError) {
+  auto workbook =
+      ParseOneSheet({{kRecMulBlank, test::MulBlankCell(0, 255, {0, 0})}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("BIFF8 grid"), std::string::npos);
+}
+
 TEST(M2CellTest, DecodesBoolErrBoolean) {
   auto workbook = ParseOneSheet({{kRecBoolErr, BoolCell(0, 0, 3, true)},
                                  {kRecBoolErr, BoolCell(1, 0, 3, false)}});

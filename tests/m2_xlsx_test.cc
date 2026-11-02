@@ -243,6 +243,82 @@ TEST(M2XlsxTest, ConvertsLabelWorkbookEndToEnd) {
       << sheet;
 }
 
+TEST(M2XlsxTest, WritesStyledBlankPlaceholder) {
+  model::Cell blank;
+  blank.row = 0;
+  blank.col = 1;
+  blank.xf_index = 1;
+
+  model::Workbook workbook;
+  workbook.sheets.push_back(Sheet("B", {blank}));
+  workbook.styles.xfs.push_back(model::Xf{});
+  workbook.styles.xfs.push_back(model::Xf{});
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_NE(sheet.find("<sheetData><row r=\"1\"><c r=\"B1\" s=\"1\"/></row>"
+                       "</sheetData>"),
+            std::string::npos)
+      << sheet;
+}
+
+TEST(M2XlsxTest, SkipsBlankCellWithDefaultXfOrNoStyles) {
+  {
+    // No styles part: there is no table a non-zero ixfe could reference.
+    model::Cell blank;
+    blank.row = 0;
+    blank.col = 0;
+    blank.xf_index = 5;
+    model::Workbook workbook;
+    workbook.sheets.push_back(Sheet("B", {blank}));
+    const std::string sheet = SheetXml(workbook);
+    EXPECT_EQ(sheet.find("<c "), std::string::npos) << sheet;
+    EXPECT_EQ(sheet.find("<row"), std::string::npos) << sheet;
+  }
+  {
+    // ixfe 0 is the default XF, so the placeholder adds nothing.
+    model::Cell blank;
+    model::Workbook workbook;
+    workbook.sheets.push_back(Sheet("B", {blank}));
+    workbook.styles.xfs.push_back(model::Xf{});
+    const std::string sheet = SheetXml(workbook);
+    EXPECT_EQ(sheet.find("<c "), std::string::npos) << sheet;
+    EXPECT_EQ(sheet.find("<row"), std::string::npos) << sheet;
+  }
+}
+
+TEST(M2XlsxTest, ConvertsBlankWorkbookEndToEnd) {
+  Bytes globals;
+  xls::test::Rec(globals, xls::kRecXf, xls::test::XfPayload(0, 0, true, 0xFFF));
+  xls::test::Rec(globals, xls::kRecXf, xls::test::XfPayload(0, 0));
+
+  const Bytes workbook_stream = xls::test::BuildWorkbook(
+      {{"Sheet1", 0x0000,
+        xls::test::SheetWithRecords(
+            {{xls::kRecBlank, xls::test::BlankCell(0, 1, 1)},
+             {xls::kRecMulBlank, xls::test::MulBlankCell(1, 0, {1, 0})}})}},
+      Bytes{}, globals);
+
+  cfb::test::CfbBuilder builder;
+  builder.AddStream("Workbook", workbook_stream);
+  const Bytes container = builder.Build();
+
+  auto reader = cfb::CfbReader::Open(container);
+  ASSERT_TRUE(reader.has_value()) << reader.error().message;
+  auto stream = reader->ReadStream("Workbook");
+  ASSERT_TRUE(stream.has_value()) << stream.error().message;
+
+  auto workbook = xls::ParseWorkbook(*stream);
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  auto package = Write(*workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+
+  const std::string sheet = Part(*package, "xl/worksheets/sheet1.xml");
+  EXPECT_NE(sheet.find("<sheetData><row r=\"1\"><c r=\"B1\" s=\"1\"/></row>"
+                       "<row r=\"2\"><c r=\"A2\" s=\"1\"/></row></sheetData>"),
+            std::string::npos)
+      << sheet;
+}
+
 TEST(M2XlsxTest, SkipsBlankCells) {
   model::Workbook workbook;
   model::Cell blank;

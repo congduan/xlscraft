@@ -255,7 +255,8 @@ struct CellOutput {
   bool inline_string = false;  // write <is><t> instead of <v>
 };
 
-// Renders one cell value; Blank produces nullopt and is not written at all.
+// Renders one cell value; Blank produces nullopt. The caller decides whether
+// an empty value is a formatting placeholder that still needs an element.
 std::expected<std::optional<CellOutput>, Error> RenderCellValue(
     const model::Cell& cell, const model::Workbook& workbook) {
   if (const auto* text = std::get_if<model::Text>(&cell.value)) {
@@ -628,8 +629,13 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     if (!rendered) {
       return std::unexpected(std::move(rendered.error()));
     }
-    if (!*rendered) {
-      continue;  // Blank: no element at all.
+    // BLANK/MULBLANK carry no value, only an ixfe. A blank is written as a
+    // styled placeholder when that ixfe points somewhere other than the
+    // default XF; otherwise it is skipped, so a workbook without styles keeps
+    // its zero-`s` shape.
+    const bool styled_blank = !*rendered && has_xfs && cell.xf_index != 0;
+    if (!*rendered && !styled_blank) {
+      continue;
     }
     if (!has_row || cell.row != current_row) {
       row = data.append_child("row");
@@ -641,6 +647,9 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     Attr(node, "r", CellReference(cell));
     if (has_xfs) {
       Attr(node, "s", std::to_string(cell.xf_index));
+    }
+    if (!*rendered) {
+      continue;  // Styled blank: no t and no value child.
     }
     if ((*rendered)->type != nullptr) {
       Attr(node, "t", (*rendered)->type);

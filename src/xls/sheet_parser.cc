@@ -56,6 +56,15 @@ constexpr size_t kLabelCharsOffset = 9;
 constexpr size_t kLabelHeaderSize = kLabelCharsOffset;
 constexpr uint8_t kLabelHighByteFlag = 0x01;
 
+// Blank (§2.4.20): a bare Cell structure with no value fields.
+constexpr size_t kBlankSize = 6;
+
+// MulBlank (§2.4.174): rw (2), colFirst (2), one IXFCell (2) per column,
+// colLast (2).
+constexpr size_t kMulBlankHeaderSize = 4;
+constexpr size_t kMulBlankFooterSize = 2;
+constexpr size_t kIxfeSize = 2;
+
 // Number (§2.4.180): Cell + num (8-byte IEEE 754 double).
 constexpr size_t kNumberSize = 14;
 constexpr size_t kNumberValueOffset = 6;
@@ -133,6 +142,52 @@ std::expected<model::Cell, Error> ParseLabel(const Record& rec) {
   cell->value = model::InlineText{high_byte ? detail::Utf16BytesToUtf8(chars)
                                             : detail::Latin1ToUtf8(chars)};
   return cell;
+}
+
+// Blank ([MS-XLS] §2.4.20) is a formatting placeholder: it carries only the
+// Cell structure, so the decoded cell keeps its ixfe and a Blank value.
+std::expected<model::Cell, Error> ParseBlank(const Record& rec) {
+  return ReadCellHeader(rec.data, kBlankSize, "BLANK");
+}
+
+// MulBlank ([MS-XLS] §2.4.174): a row slice of styled blanks. Every entry is
+// an IXFCell ([MS-XLS] §2.5.168), so the payload between colFirst and colLast
+// must hold exactly one u16 per column.
+std::expected<std::vector<model::Cell>, Error> ParseMulBlank(
+    const Record& rec) {
+  if (rec.data.size() < kMulBlankHeaderSize + kMulBlankFooterSize) {
+    return std::unexpected(Error{"MULBLANK record too short"});
+  }
+  const size_t entries_size =
+      rec.data.size() - kMulBlankHeaderSize - kMulBlankFooterSize;
+  if (entries_size % kIxfeSize != 0) {
+    return std::unexpected(
+        Error{"MULBLANK record has a truncated IXFCell array"});
+  }
+  const uint16_t row = base::U16(rec.data, kCellRowOffset);
+  const uint32_t col_first = base::U16(rec.data, kCellColOffset);
+  const uint32_t col_last =
+      base::U16(rec.data, rec.data.size() - kMulBlankFooterSize);
+  const size_t count = entries_size / kIxfeSize;
+  if (count == 0 || col_last < col_first || col_last - col_first != count - 1) {
+    return std::unexpected(
+        Error{"MULBLANK colLast does not match the IXFCell array"});
+  }
+  std::vector<model::Cell> cells;
+  cells.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t col = col_first + i;
+    if (col > kMaxCol) {
+      return std::unexpected(
+          Error{"MULBLANK column is outside the BIFF8 grid"});
+    }
+    model::Cell cell;
+    cell.row = row;
+    cell.col = static_cast<uint16_t>(col);
+    cell.xf_index = base::U16(rec.data, kMulBlankHeaderSize + i * kIxfeSize);
+    cells.push_back(std::move(cell));
+  }
+  return cells;
 }
 
 std::expected<model::Cell, Error> ParseNumber(const Record& rec) {
@@ -263,6 +318,14 @@ std::expected<void, Error> AppendCells(const Record& rec,
       cells.push_back(std::move(*cell));
       return {};
     }
+    case kRecBlank: {
+      auto cell = ParseBlank(rec);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
     case kRecNumber: {
       auto cell = ParseNumber(rec);
       if (!cell) {
@@ -281,6 +344,15 @@ std::expected<void, Error> AppendCells(const Record& rec,
     }
     case kRecMulRk: {
       auto batch = ParseMulRk(rec);
+      if (!batch) {
+        return std::unexpected(std::move(batch.error()));
+      }
+      cells.insert(cells.end(), std::make_move_iterator(batch->begin()),
+                   std::make_move_iterator(batch->end()));
+      return {};
+    }
+    case kRecMulBlank: {
+      auto batch = ParseMulBlank(rec);
       if (!batch) {
         return std::unexpected(std::move(batch.error()));
       }
