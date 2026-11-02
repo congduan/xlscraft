@@ -90,7 +90,7 @@ struct Workbook { std::vector<Sheet> sheets; Codepage codepage; ... };
 struct Sheet   { std::string name; std::vector<Row> rows; SheetProps props; };
 struct Row     { uint32_t index; std::vector<Cell> cells; double height_pt; };
 struct Cell    { uint32_t row, col; CellValue value; StyleRef style; };
-struct CellValue { std::variant<Blank, Number, Text, Bool, Error, Formula> };
+struct CellValue { std::variant<Blank, Number, Text, InlineText, Bool, Error, Formula> };
 struct Style   { Font font; Fill fill; Border border; NumFmt fmt; Align align; };
 ```
 
@@ -131,15 +131,18 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ code page (CODEPAGE 0x0042) → charset decode (globals + sheet names)
 
 ### 6.3 Cells
-- ◐ LABELSST → shared-string cell (✅ M1)
+- ✅ LABELSST (0x00FD) → shared-string cell (M1)
+- ✅ LABEL (0x0204) → inline-string cell (`t="inlineStr"`); the text is not
+  merged into the shared table, so the SST counts stay untouched
 - ✅ NUMBER (0x0203) → numeric cell, shortest round-trip double text
 - ✅ RK (0x027E) → numeric cell (30-bit integer/double + ÷100 flag)
 - ✅ MULRK (0x00BD) → one numeric cell per RkRec, colLast validated
 - ✅ BOOLERR (0x0205) → boolean or error code cell (a non-Boolean value
   with fError=0 degrades to an error cell, per the §2.5.10 note)
-- ◐ BLANK / MULBLANK pending M2 (blank cells are skipped on write)
+- ✅ BLANK (0x0201) / MULBLANK (0x00BE) → styled placeholders carrying only
+  `ixfe`; written as `<c r=".." s=".."/>` when ixfe is non-zero, skipped for
+  the default XF
 - ✅ row/col bounds validation on all decoded cell records (BIFF8 A..IV grid)
-- ☐ LABEL (0x0204) pending M2
 - ☐ merged cells
 - ☐ FORMULA + RPN (M3)
 - ☐ shared/array formulas (M3)
@@ -155,7 +158,8 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 
 ### 6.5 Robustness
 - ☐ deterministic fuzz (record mutation)
-- ☐ 65536-opcode dispatch probe
+- ✅ 65536-opcode dispatch probe — every record id through the worksheet and
+  globals switches; unknown ids are skipped, known ids fail cleanly
 - ☐ corruption messages carry stream offset
 
 ### 6.6 Encryption

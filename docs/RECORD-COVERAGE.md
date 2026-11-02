@@ -53,6 +53,19 @@ Every implemented record has a `kRecXxx` constant in
 | Cell `ixfe` preserved | — | §2.5.19 | ✅ | `DecodesNumber`, `DecodesRkPureInteger`, `DecodesMulRkIntoOneCellPerEntry` (mapped to `s` in M2 batch 2) |
 | Numeric `<c>` without `t`, shortest round-trip `<v>` | — | ECMA-376 §18.3.1.4 | ✅ | `M2XlsxTest.UsesShortestRoundTripDoubleText`, `NormalizesNegativeZero`, `ConvertsNumericWorkbookEndToEnd` |
 
+## Worksheet cells (M2 batch 3)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| Label | 0x0204 | §2.4.148 | ✅ | `M2CellTest.DecodesLabelCompressed`, `M2XlsxTest.WritesInlineLabelString` |
+| Label — compressed `XLUnicodeString` (Latin-1) | — | §2.5.294 | ✅ | `DecodesLabelCompressed`, `LabelCompressedBytesAreLatin1` |
+| Label — UTF-16 string (`fHighByte` 1) | — | §2.5.294 | ✅ | `M2CellTest.DecodesLabelUtf16`, `M2XlsxTest.ConvertsLabelWorkbookEndToEnd` |
+| Label → `t="inlineStr"` with `<is><t>` | — | ECMA-376 §18.3.1.4 | ✅ | `WritesInlineLabelString`, `PreservesInlineStringWhitespace` |
+| Blank | 0x0201 | §2.4.20 | ✅ | `M2CellTest.DecodesBlankPlaceholder` |
+| MulBlank | 0x00BE | §2.4.174 | ✅ | `M2CellTest.DecodesMulBlankIntoOneCellPerEntry` |
+| IXFCell array (one u16 per column) | — | §2.5.168 | ✅ | `DecodesMulBlankIntoOneCellPerEntry`, `MulBlankColLastMismatchIsError` |
+| Styled blank `<c r=".." s=".."/>` | — | ECMA-376 §18.3.1.4 | ✅ | `M2XlsxTest.WritesStyledBlankPlaceholder`, `SkipsBlankCellWithDefaultXfOrNoStyles`, `ConvertsBlankWorkbookEndToEnd` |
+
 ## Styles (M2 batch 2)
 
 | Record / feature | Id | Spec | Status | Test / notes |
@@ -79,7 +92,9 @@ and `xl/sharedStrings.xml`. M2 batch 1 adds type-less numeric cells
 no-`s`-attribute rule while styles are still unmapped. M2 batch 2 adds
 `xl/styles.xml` (`tests/m2_xlsx_test.cc`): `<numFmts>` for custom codes,
 `<fonts>`, `cellXfs`, and the `s="<ixfe>"` attribute on every cell once the
-workbook carries style records.
+workbook carries style records. M2 batch 3 adds `t="inlineStr"` cells for
+`Label` and empty `<c r=".." s=".."/>` placeholders for styled `Blank`/
+`MulBlank` records.
 
 ## Robustness cases
 
@@ -109,6 +124,13 @@ workbook carries style records.
 | Number / RK / MulRk / BoolErr record too short | `M2CellTest.NumberTooShortIsError`, `RkTooShortIsError`, `MulRkTooShortIsError`, `BoolErrTooShortIsError` |
 | MulRk RkRec array truncated | `M2CellTest.MulRkTruncatedArrayIsError` |
 | MulRk column outside A..IV | `M2CellTest.MulRkColumnOutsideGridIsError` |
+| Label record too short / string past the end of its record | `M2CellTest.LabelTooShortIsError`, `LabelStringPastEndIsError` |
+| Blank record too short | `M2CellTest.BlankTooShortIsError` |
+| MulBlank record too short / truncated IXFCell array | `M2CellTest.MulBlankTooShortIsError`, `MulBlankTruncatedArrayIsError` |
+| MulBlank colLast disagrees with the IXFCell count | `M2CellTest.MulBlankColLastMismatchIsError` |
+| MulBlank column outside A..IV | `M2CellTest.MulBlankColumnOutsideGridIsError` |
+| All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
+| All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
 | FORMAT string past the end of its record | `M2StylesTest.FormatTruncatedStringIsError` |
 | FONT record / font name too short | `M2StylesTest.FontTooShortIsError`, `FontNamePastEndIsError` |

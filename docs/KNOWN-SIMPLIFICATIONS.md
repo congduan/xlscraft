@@ -32,13 +32,13 @@ SpreadsheetML equivalent and may stay dropped.
 
 ### Only cell-value records are decoded
 
-The worksheet walk turns `LabelSst`, `Number`, `RK`, `MulRk` and `BoolErr`
-records into cells. `Blank`, `MulBlank`, `Label` and `Formula` still pass
-through unread, so a sheet that holds only those converts to an empty or
-partial `sheetData`. `Label` (an inline BIFF8 string) is rare in files written
-by Excel itself; `Formula` arrives in M3.
+The worksheet walk turns `LabelSst`, `Label`, `Blank`, `MulBlank`, `Number`,
+`RK`, `MulRk` and `BoolErr` records into cells. `Formula` still passes through
+unread, so a formula cell converts to nothing. `Blank`/`MulBlank` become
+`model::Blank` placeholders that keep their `ixfe`; `Label` becomes
+`model::InlineText`.
 
-**Plan:** M2 fills in `Blank`/`MulBlank`; M3 adds formulas.
+**Plan:** M3 adds formulas.
 
 ## Styles skeleton (M2 batch 2, 2026-11-03)
 
@@ -100,10 +100,10 @@ worksheet.
 **Plan:** read `WsBool` when the sheet metadata batch lands and decide whether
 to preserve or skip dialog sheets.
 
-### MULRK accepts a single entry with colFirst == colLast
+### MULRK and MULBLANK accept a single entry with colFirst == colLast
 
-[MS-XLS] §2.4.175 requires colLast > colFirst (and colFirst ≤ 254), but
-rejecting the degenerate single-entry form would fail files written by
+[MS-XLS] §2.4.175 and §2.4.174 require colLast > colFirst (and colFirst ≤ 254),
+but rejecting the degenerate single-entry form would fail files written by
 lenient producers. The entry-count equation (colLast - colFirst == count-1)
 is still enforced, and colFirst ≥ 255 is caught by the shared A..IV grid
 check.
@@ -129,3 +129,37 @@ miniz converts it through `localtime`, so repeated runs on one host produce
 identical archives but hosts in different time zones can differ in the ZIP
 metadata. The golden gate therefore compares part-level SHA-256, never the
 whole archive (docs/DESIGN.md §8).
+
+## Inline strings and blank cells (M2 batch 3, 2026-11-03)
+
+### LABEL text becomes an inline string
+
+`Label` (0x0204) carries its text inside the cell record. The writer emits
+`<c t="inlineStr"><is><t>…</t></is></c>` instead of appending the text to
+`Workbook::sst`, so the shared-string count and order stay exactly as the
+source SST declared them. The trade-off is that LABEL text is not
+deduplicated against SST entries. Excel itself writes `LabelSst`; `Label`
+appears in files from other producers and in older streams.
+
+**Plan:** permanent; merging would rewrite SST counts for no visual gain.
+
+### LABEL strings must fit in their record
+
+The `XLUnicodeString` ([MS-XLS] §2.5.294) of a `Label` is decoded from that
+single record; Continue records are not reassembled. Excel 97 and later write
+cell text as `LabelSst`, so only a hand-crafted stream, or one from a
+producer that splits a Label, reaches "LABEL string out of bounds"; no such
+producer has been observed.
+
+**Plan:** permanent unless a real corpus splits Label records.
+
+### Blank cells with ixfe 0 are dropped
+
+`BLANK`/`MULBLANK` carry only formatting. The writer emits `<c r=".." s="N"/>`
+when N is non-zero and the workbook has an XF table; ixfe 0 is treated as the
+implicit default and skipped, which keeps unstyled workbooks free of empty
+cells and `s` attributes. A stream that attached unusual formatting to XF 0
+loses that empty-cell outline, because an empty cell with no visual content
+is indistinguishable from an absent cell in SpreadsheetML.
+
+**Plan:** permanent; index 0 is Excel's Normal style in real files.
