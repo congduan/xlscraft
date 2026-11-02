@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <string>
+#include <variant>
 
 #include "model/workbook.h"
 #include "tests/xls_test_util.h"
@@ -40,6 +41,10 @@ using test::SheetPlan;
 using test::SheetWith;
 using test::Sst;
 
+uint32_t SstIndex(const model::Cell& cell) {
+  return std::get<model::Text>(cell.value).sst_index;
+}
+
 TEST(M1SheetTest, WalksWorksheetAndDecodesLabelSst) {
   const Bytes stream = BuildWorkbook(
       {{"Alpha", 0x0000,
@@ -55,10 +60,10 @@ TEST(M1SheetTest, WalksWorksheetAndDecodesLabelSst) {
   EXPECT_EQ(sheet.cells[0].row, 0);
   EXPECT_EQ(sheet.cells[0].col, 0);
   EXPECT_EQ(sheet.cells[0].xf_index, 15);
-  EXPECT_EQ(sheet.cells[0].sst_index, 0u);
+  EXPECT_EQ(SstIndex(sheet.cells[0]), 0u);
   EXPECT_EQ(sheet.cells[1].row, 1);
   EXPECT_EQ(sheet.cells[1].col, 2);
-  EXPECT_EQ(sheet.cells[1].sst_index, 1u);
+  EXPECT_EQ(SstIndex(sheet.cells[1]), 1u);
   ASSERT_EQ(workbook->sst.size(), 2u);
   EXPECT_EQ(workbook->sst[0], "Hello");
   EXPECT_EQ(workbook->sst[1], "World");
@@ -74,11 +79,11 @@ TEST(M1SheetTest, WalksEveryWorksheetSubstream) {
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   ASSERT_EQ(workbook->sheets.size(), 2u);
   ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
-  EXPECT_EQ(workbook->sheets[0].cells[0].sst_index, 0u);
+  EXPECT_EQ(SstIndex(workbook->sheets[0].cells[0]), 0u);
   ASSERT_EQ(workbook->sheets[1].cells.size(), 1u);
   EXPECT_EQ(workbook->sheets[1].cells[0].row, 3);
   EXPECT_EQ(workbook->sheets[1].cells[0].col, 4);
-  EXPECT_EQ(workbook->sheets[1].cells[0].sst_index, 1u);
+  EXPECT_EQ(SstIndex(workbook->sheets[1].cells[0]), 1u);
 }
 
 TEST(M1SheetTest, SstContinuesArePartOfTheGlobalsChain) {
@@ -109,7 +114,7 @@ TEST(M1SheetTest, SstContinuesArePartOfTheGlobalsChain) {
   ASSERT_EQ(workbook->sst.size(), 1u);
   EXPECT_EQ(workbook->sst[0], "abc");
   ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
-  EXPECT_EQ(workbook->sheets[0].cells[0].sst_index, 0u);
+  EXPECT_EQ(SstIndex(workbook->sheets[0].cells[0]), 0u);
 }
 
 TEST(M1SheetTest, NonWorksheetSubstreamIsNotWalked) {

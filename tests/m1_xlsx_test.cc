@@ -20,12 +20,11 @@
 #include <utility>
 #include <vector>
 
-#include "miniz.h"
-
 #include "cfb/cfb_reader.h"
 #include "model/workbook.h"
 #include "tests/cfb_test_util.h"
 #include "tests/xls_test_util.h"
+#include "tests/xlsx_test_util.h"
 #include "xls/workbook_parser.h"
 #include "xlsx/writer.h"
 
@@ -33,39 +32,8 @@ namespace xlscraft::xlsx {
 namespace {
 
 using Bytes = std::vector<uint8_t>;
-
-// Extracts one part from the package; returns an empty string when absent.
-std::string Part(const Bytes& archive, const char* name) {
-  mz_zip_archive zip = {};
-  if (!mz_zip_reader_init_mem(&zip, archive.data(), archive.size(), 0)) {
-    return {};
-  }
-  size_t size = 0;
-  void* data = mz_zip_reader_extract_file_to_heap(&zip, name, &size, 0);
-  std::string content;
-  if (data != nullptr) {
-    content.assign(static_cast<const char*>(data), size);
-    mz_free(data);
-  }
-  mz_zip_reader_end(&zip);
-  return content;
-}
-
-std::vector<std::string> PartNames(const Bytes& archive) {
-  mz_zip_archive zip = {};
-  std::vector<std::string> names;
-  if (!mz_zip_reader_init_mem(&zip, archive.data(), archive.size(), 0)) {
-    return names;
-  }
-  const mz_uint count = mz_zip_reader_get_num_files(&zip);
-  for (mz_uint i = 0; i < count; ++i) {
-    char buffer[256] = {};
-    mz_zip_reader_get_filename(&zip, i, buffer, sizeof(buffer));
-    names.emplace_back(buffer);
-  }
-  mz_zip_reader_end(&zip);
-  return names;
-}
+using test::Part;
+using test::PartNames;
 
 size_t Count(const std::string& text, std::string_view needle) {
   size_t count = 0;
@@ -80,7 +48,7 @@ model::Cell TextCell(uint16_t row, uint16_t col, uint32_t sst_index) {
   model::Cell cell;
   cell.row = row;
   cell.col = col;
-  cell.sst_index = sst_index;
+  cell.value = model::Text{sst_index};
   return cell;
 }
 

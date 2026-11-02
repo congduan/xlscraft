@@ -30,6 +30,10 @@ inline constexpr uint16_t kRecSst = 0x00FC;         // §2.4.265 SST
 inline constexpr uint16_t kRecContinue = 0x003C;    // §2.4.58 Continue
 inline constexpr uint16_t kRecCodepage = 0x0042;    // §2.4.52 CodePage
 inline constexpr uint16_t kRecLabelSst = 0x00FD;    // §2.4.149 LabelSst
+inline constexpr uint16_t kRecNumber = 0x0203;      // §2.4.180 Number
+inline constexpr uint16_t kRecRk = 0x027E;          // §2.4.220 RK
+inline constexpr uint16_t kRecMulRk = 0x00BD;       // §2.4.175 MulRk
+inline constexpr uint16_t kRecBoolErr = 0x0205;     // §2.4.24 BoolErr
 
 }  // namespace xlscraft::xls
 

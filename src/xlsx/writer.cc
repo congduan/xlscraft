@@ -15,12 +15,16 @@
 #include "xlsx/writer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "miniz.h"
@@ -189,6 +193,77 @@ std::string CellReference(const model::Cell& cell) {
   return ColumnName(cell.col) + std::to_string(cell.row + 1);
 }
 
+// SpreadsheetML stores a number as text inside <v>. std::format's default
+// floating-point format is the shortest decimal that round-trips, which is
+// what Excel itself writes. Zero is normalized so -0 never reaches the file.
+std::expected<std::string, Error> FormatNumber(double value) {
+  if (!std::isfinite(value)) {
+    return std::unexpected(Error{"cell number is not finite"});
+  }
+  if (value == 0.0) {
+    return std::string("0");
+  }
+  return std::format("{}", value);
+}
+
+// BErr ([MS-XLS] §2.5.198.2) to the ST_CellType error literal.
+std::expected<std::string_view, Error> ErrorText(uint8_t code) {
+  switch (code) {
+    case 0x00:
+      return "#NULL!";
+    case 0x07:
+      return "#DIV/0!";
+    case 0x0F:
+      return "#VALUE!";
+    case 0x17:
+      return "#REF!";
+    case 0x1D:
+      return "#NAME?";
+    case 0x24:
+      return "#NUM!";
+    case 0x2A:
+      return "#N/A";
+    case 0x2B:
+      return "#GETTING_DATA";
+    default:
+      return std::unexpected(Error{"unknown BOOLERR error code"});
+  }
+}
+
+struct CellOutput {
+  const char* type;  // ST_CellType; nullptr leaves t off (numeric default)
+  std::string text;  // <v> content
+};
+
+// Renders one cell value; Blank produces nullopt and is not written at all.
+std::expected<std::optional<CellOutput>, Error> RenderCellValue(
+    const model::Cell& cell, const model::Workbook& workbook) {
+  if (const auto* text = std::get_if<model::Text>(&cell.value)) {
+    if (text->sst_index >= workbook.sst.size()) {
+      return std::unexpected(Error{"cell shared-string index is out of range"});
+    }
+    return CellOutput{"s", std::to_string(text->sst_index)};
+  }
+  if (const auto* number = std::get_if<model::Number>(&cell.value)) {
+    auto formatted = FormatNumber(number->value);
+    if (!formatted) {
+      return std::unexpected(std::move(formatted.error()));
+    }
+    return CellOutput{nullptr, std::move(*formatted)};
+  }
+  if (const auto* boolean = std::get_if<model::Bool>(&cell.value)) {
+    return CellOutput{"b", boolean->value ? "1" : "0"};
+  }
+  if (const auto* error = std::get_if<model::ErrorValue>(&cell.value)) {
+    auto text = ErrorText(error->code);
+    if (!text) {
+      return std::unexpected(std::move(text.error()));
+    }
+    return CellOutput{"e", std::string(*text)};
+  }
+  return std::nullopt;  // model::Blank
+}
+
 std::vector<const model::SheetEntry*> WritableSheets(
     const model::Workbook& workbook) {
   std::vector<const model::SheetEntry*> sheets;
@@ -335,8 +410,12 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
         cells[i + 1]->col == cell.col) {
       continue;
     }
-    if (cell.sst_index >= workbook.sst.size()) {
-      return std::unexpected(Error{"cell shared-string index is out of range"});
+    auto rendered = RenderCellValue(cell, workbook);
+    if (!rendered) {
+      return std::unexpected(std::move(rendered.error()));
+    }
+    if (!*rendered) {
+      continue;  // Blank: no element at all.
     }
     if (!has_row || cell.row != current_row) {
       row = data.append_child("row");
@@ -346,10 +425,11 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     }
     pugi::xml_node node = row.append_child("c");
     Attr(node, "r", CellReference(cell));
-    Attr(node, "t", "s");
+    if ((*rendered)->type != nullptr) {
+      Attr(node, "t", (*rendered)->type);
+    }
     pugi::xml_node value = node.append_child("v");
-    const std::string index = std::to_string(cell.sst_index);
-    value.text().set(index.c_str());
+    value.text().set((*rendered)->text.c_str());
   }
   return Serialize(document);
 }

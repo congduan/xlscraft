@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace xlscraft::model {
@@ -37,14 +38,37 @@ enum class SheetType {
   kVbaModule,   // dt 0x0006 (BIFF8)
 };
 
-// One cell decoded from a worksheet substream. M1 carries text cells only
-// (LabelSst, [MS-XLS] §2.4.149); `sst_index` is the cell's entry in
-// Workbook::sst. Later batches add numeric, boolean and formula values.
-struct Cell {
-  uint16_t row = 0;        // BIFF8 rw, zero-based
-  uint16_t col = 0;        // BIFF8 col, zero-based
-  uint16_t xf_index = 0;   // ixfe, preserved for the styles batch
+// Cell value, format-neutral. DESIGN §4 keeps the value as a variant so a
+// cell cannot hold a stale field from a previous kind. M2 batch1 produces
+// Text, Number, Bool and ErrorValue; Formula arrives in M3.
+struct Blank {};
+
+struct Number {
+  double value = 0.0;
+};
+
+struct Text {
   uint32_t sst_index = 0;  // index into Workbook::sst
+};
+
+struct Bool {
+  bool value = false;
+};
+
+struct ErrorValue {
+  uint8_t code = 0;  // BErr ([MS-XLS] §2.5.198.2)
+};
+
+using CellValue = std::variant<Blank, Number, Text, Bool, ErrorValue>;
+
+// One cell decoded from a worksheet substream. `xf_index` is the Cell
+// structure's ixfe ([MS-XLS] §2.5.19): preserved verbatim for the styles
+// batch, which maps it to an XF record and a SpreadsheetML cellXfs index.
+struct Cell {
+  uint16_t row = 0;       // BIFF8 rw, zero-based
+  uint16_t col = 0;       // BIFF8 col, zero-based
+  uint16_t xf_index = 0;  // ixfe, preserved for the styles batch
+  CellValue value;        // defaults to Blank
 };
 
 // One entry of the workbook's sheet index, decoded from BoundSheet8

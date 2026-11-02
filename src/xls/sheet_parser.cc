@@ -16,7 +16,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
+#include <iterator>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -34,29 +37,215 @@ constexpr size_t kBofFieldSize = 4;
 constexpr uint16_t kBofVersBiff8 = 0x0600;
 constexpr uint16_t kBofDtWorksheet = 0x0010;
 
-// LabelSst ([MS-XLS] §2.4.149): rw (2) + col (2) + ixfe (2) + isst (4).
+// Cell records share the Cell structure ([MS-XLS] §2.5.19): rw (2), col (2),
+// ixfe (2). The value-specific fields follow at offset 6.
+constexpr size_t kCellRowOffset = 0;
+constexpr size_t kCellColOffset = 2;
+constexpr size_t kCellXfOffset = 4;
+
+// LabelSst (§2.4.149): Cell + isst (4).
 constexpr size_t kLabelSstSize = 10;
-constexpr size_t kLabelSstRowOffset = 0;
-constexpr size_t kLabelSstColOffset = 2;
-constexpr size_t kLabelSstXfOffset = 4;
 constexpr size_t kLabelSstIndexOffset = 6;
+
+// Number (§2.4.180): Cell + num (8-byte IEEE 754 double).
+constexpr size_t kNumberSize = 14;
+constexpr size_t kNumberValueOffset = 6;
+
+// RK (§2.4.220): Cell + RkRec (6) = ixfe (2) + RkNumber (4).
+constexpr size_t kRkSize = 10;
+constexpr size_t kRkValueOffset = 6;
+
+// MulRk (§2.4.175): rw (2), colFirst (2), rgrkrec (6 bytes per RkRec),
+// colLast (2).
+constexpr size_t kMulRkHeaderSize = 4;
+constexpr size_t kMulRkFooterSize = 2;
+constexpr size_t kRkRecSize = 6;
+constexpr size_t kRkRecXfOffset = 0;
+constexpr size_t kRkRecValueOffset = 2;
+
+// BoolErr (§2.4.24): Cell + Bes ([MS-XLS] §2.5.10): bBoolErr (1), fError (1).
+constexpr size_t kBoolErrSize = 8;
+constexpr size_t kBoolErrValueOffset = 6;
+constexpr size_t kBoolErrIsErrorOffset = 7;
+
+// RkNumber ([MS-XLS] §2.5.217) flag bits.
+constexpr uint32_t kRkDivideByHundred = 0x1u;
+constexpr uint32_t kRkInteger = 0x2u;
+constexpr uint32_t kRkValueMask = 0xFFFFFFFCu;
+constexpr uint32_t kRkSignBit = 0x80000000u;
+constexpr int64_t kTwoTo32 = 0x100000000LL;
 
 // BIFF8 grid limit: columns A..IV (256 columns). Rows fit the u16 field.
 constexpr uint16_t kMaxCol = 255;
 
-std::expected<model::Cell, Error> ParseLabelSst(const Record& rec) {
-  if (rec.data.size() < kLabelSstSize) {
-    return std::unexpected(Error{"LABELSST record too short"});
+std::expected<model::Cell, Error> ReadCellHeader(Bytes data, size_t minimum,
+                                                 const char* record_name) {
+  if (data.size() < minimum) {
+    return std::unexpected(
+        Error{std::string(record_name) + " record too short"});
   }
   model::Cell cell;
-  cell.row = base::U16(rec.data, kLabelSstRowOffset);
-  cell.col = base::U16(rec.data, kLabelSstColOffset);
-  cell.xf_index = base::U16(rec.data, kLabelSstXfOffset);
-  cell.sst_index = base::U32(rec.data, kLabelSstIndexOffset);
+  cell.row = base::U16(data, kCellRowOffset);
+  cell.col = base::U16(data, kCellColOffset);
+  cell.xf_index = base::U16(data, kCellXfOffset);
   if (cell.col > kMaxCol) {
-    return std::unexpected(Error{"LABELSST column is outside the BIFF8 grid"});
+    return std::unexpected(
+        Error{std::string(record_name) + " column is outside the BIFF8 grid"});
   }
   return cell;
+}
+
+std::expected<model::Cell, Error> ParseLabelSst(const Record& rec) {
+  auto cell = ReadCellHeader(rec.data, kLabelSstSize, "LABELSST");
+  if (!cell) {
+    return cell;
+  }
+  cell->value = model::Text{base::U32(rec.data, kLabelSstIndexOffset)};
+  return cell;
+}
+
+std::expected<model::Cell, Error> ParseNumber(const Record& rec) {
+  auto cell = ReadCellHeader(rec.data, kNumberSize, "NUMBER");
+  if (!cell) {
+    return cell;
+  }
+  const uint64_t bits = base::U64(rec.data, kNumberValueOffset);
+  double value = 0.0;
+  std::memcpy(&value, &bits, sizeof(value));
+  cell->value = model::Number{value};
+  return cell;
+}
+
+// RkNumber ([MS-XLS] §2.5.217): bit 0 divides the decoded value by 100;
+// bit 1 selects a signed 30-bit integer, otherwise the 30 bits are the most
+// significant half of an IEEE 754 double whose low 34 bits are zero.
+double DecodeRk(uint32_t rk) {
+  const uint32_t raw = rk & kRkValueMask;
+  double value = 0.0;
+  if ((rk & kRkInteger) != 0) {
+    // Sign-extend the 30-bit value without relying on implementation-defined
+    // arithmetic right shift. `raw` is a multiple of four, so the division is
+    // exact and yields the integer the spec describes.
+    const int64_t signed_raw = (raw & kRkSignBit) != 0
+                                   ? static_cast<int64_t>(raw) - kTwoTo32
+                                   : static_cast<int64_t>(raw);
+    value = static_cast<double>(signed_raw / 4);
+  } else {
+    const uint64_t bits = static_cast<uint64_t>(raw) << 32;
+    std::memcpy(&value, &bits, sizeof(value));
+  }
+  if ((rk & kRkDivideByHundred) != 0) {
+    value /= 100.0;
+  }
+  return value;
+}
+
+std::expected<model::Cell, Error> ParseRk(const Record& rec) {
+  auto cell = ReadCellHeader(rec.data, kRkSize, "RK");
+  if (!cell) {
+    return cell;
+  }
+  cell->value = model::Number{DecodeRk(base::U32(rec.data, kRkValueOffset))};
+  return cell;
+}
+
+std::expected<std::vector<model::Cell>, Error> ParseMulRk(const Record& rec) {
+  if (rec.data.size() < kMulRkHeaderSize + kMulRkFooterSize) {
+    return std::unexpected(Error{"MULRK record too short"});
+  }
+  const size_t entries_size =
+      rec.data.size() - kMulRkHeaderSize - kMulRkFooterSize;
+  if (entries_size % kRkRecSize != 0) {
+    return std::unexpected(Error{"MULRK record has a truncated RkRec array"});
+  }
+  const uint16_t row = base::U16(rec.data, kCellRowOffset);
+  const uint32_t col_first = base::U16(rec.data, kCellColOffset);
+  std::vector<model::Cell> cells;
+  const size_t count = entries_size / kRkRecSize;
+  cells.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const size_t entry = kMulRkHeaderSize + i * kRkRecSize;
+    const uint32_t col = col_first + i;
+    if (col > kMaxCol) {
+      return std::unexpected(Error{"MULRK column is outside the BIFF8 grid"});
+    }
+    model::Cell cell;
+    cell.row = row;
+    cell.col = static_cast<uint16_t>(col);
+    cell.xf_index = base::U16(rec.data, entry + kRkRecXfOffset);
+    cell.value =
+        model::Number{DecodeRk(base::U32(rec.data, entry + kRkRecValueOffset))};
+    cells.push_back(std::move(cell));
+  }
+  return cells;
+}
+
+std::expected<model::Cell, Error> ParseBoolErr(const Record& rec) {
+  auto cell = ReadCellHeader(rec.data, kBoolErrSize, "BOOLERR");
+  if (!cell) {
+    return cell;
+  }
+  const uint8_t raw = rec.data[kBoolErrValueOffset];
+  const uint8_t is_error = rec.data[kBoolErrIsErrorOffset];
+  if (is_error == 0) {
+    cell->value = model::Bool{raw != 0};
+  } else if (is_error == 1) {
+    cell->value = model::ErrorValue{raw};
+  } else {
+    return std::unexpected(Error{"BOOLERR fError is not 0 or 1"});
+  }
+  return cell;
+}
+
+// Appends the cells carried by one record; records this batch does not decode
+// contribute nothing.
+std::expected<void, Error> AppendCells(const Record& rec,
+                                       std::vector<model::Cell>& cells) {
+  switch (rec.id) {
+    case kRecLabelSst: {
+      auto cell = ParseLabelSst(rec);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    case kRecNumber: {
+      auto cell = ParseNumber(rec);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    case kRecRk: {
+      auto cell = ParseRk(rec);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    case kRecMulRk: {
+      auto batch = ParseMulRk(rec);
+      if (!batch) {
+        return std::unexpected(std::move(batch.error()));
+      }
+      cells.insert(cells.end(), std::make_move_iterator(batch->begin()),
+                   std::make_move_iterator(batch->end()));
+      return {};
+    }
+    case kRecBoolErr: {
+      auto cell = ParseBoolErr(rec);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    default:
+      return {};
+  }
 }
 
 }  // namespace
@@ -110,14 +299,13 @@ std::expected<std::vector<model::Cell>, Error> ParseSheet(Bytes stream,
       --nested;
       continue;
     }
-    if (nested > 0 || rec.id != kRecLabelSst) {
+    if (nested > 0) {
       continue;
     }
-    auto cell = ParseLabelSst(rec);
-    if (!cell) {
-      return std::unexpected(std::move(cell.error()));
+    auto appended = AppendCells(rec, cells);
+    if (!appended) {
+      return std::unexpected(std::move(appended.error()));
     }
-    cells.push_back(std::move(*cell));
   }
   return cells;
 }

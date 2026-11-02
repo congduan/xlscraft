@@ -17,9 +17,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "model/workbook.h"
@@ -37,6 +39,11 @@ inline void Put16(Bytes& out, uint16_t value) {
 inline void Put32(Bytes& out, uint32_t value) {
   Put16(out, static_cast<uint16_t>(value & 0xFFFF));
   Put16(out, static_cast<uint16_t>(value >> 16));
+}
+
+inline void Put64(Bytes& out, uint64_t value) {
+  Put32(out, static_cast<uint32_t>(value & 0xFFFFFFFFu));
+  Put32(out, static_cast<uint32_t>(value >> 32));
 }
 
 // Overwrites a little-endian u32 already present in `out`.
@@ -115,6 +122,86 @@ inline Bytes LabelSst(uint16_t row, uint16_t col, uint16_t xf, uint32_t isst) {
   return payload;
 }
 
+// NUMBER ([MS-XLS] §2.4.185): rw, col, ixfe, then an 8-byte IEEE 754 double.
+inline Bytes NumberCell(uint16_t row, uint16_t col, uint16_t xf, double value) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  Put64(payload, bits);
+  return payload;
+}
+
+// RkNumber ([MS-XLS] §2.5.122) encoding of a signed 30-bit integer. Bit 1
+// selects the integer form and bit 0 the "stored value is 100x" flag.
+inline uint32_t RkInt(int32_t value, bool times_hundred = false) {
+  return (static_cast<uint32_t>(value) << 2) | 0x2u |
+         (times_hundred ? 0x1u : 0x0u);
+}
+
+// RkNumber encoding of a double. Only doubles whose low 34 mantissa bits are
+// zero can round-trip through the 30-bit form; the helper masks them off.
+inline uint32_t RkDouble(double value, bool times_hundred = false) {
+  uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  const uint32_t high = static_cast<uint32_t>(bits >> 32);
+  return (high & 0xFFFFFFFCu) | (times_hundred ? 0x1u : 0x0u);
+}
+
+// RK ([MS-XLS] §2.4.232): rw, col, ixfe, RkNumber.
+inline Bytes RkCell(uint16_t row, uint16_t col, uint16_t xf, uint32_t rk) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  Put32(payload, rk);
+  return payload;
+}
+
+// MULRK ([MS-XLS] §2.4.188): rw, colFirst, an array of (ixfe, RkNumber), then
+// colLast. Each entry occupies one consecutive column starting at colFirst.
+inline Bytes MulRkCell(
+    uint16_t row, uint16_t col_first,
+    const std::vector<std::pair<uint16_t, uint32_t>>& entries) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col_first);
+  for (const auto& [xf, rk] : entries) {
+    Put16(payload, xf);
+    Put32(payload, rk);
+  }
+  uint16_t col_last = col_first;
+  if (!entries.empty()) {
+    col_last = static_cast<uint16_t>(col_first + entries.size() - 1);
+  }
+  Put16(payload, col_last);
+  return payload;
+}
+
+// BOOLERR ([MS-XLS] §2.4.26) in boolean form: bBoolErr = 0/1, fError = 0.
+inline Bytes BoolCell(uint16_t row, uint16_t col, uint16_t xf, bool value) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  payload.push_back(value ? 1 : 0);
+  payload.push_back(0x00);
+  return payload;
+}
+
+// BOOLERR in error form: bBoolErr carries the BErr code, fError = 1.
+inline Bytes ErrorCell(uint16_t row, uint16_t col, uint16_t xf, uint8_t code) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  payload.push_back(code);
+  payload.push_back(0x01);
+  return payload;
+}
+
 // SST payload with compressed strings; counts equal the number of strings.
 inline Bytes Sst(std::initializer_list<std::string_view> strings) {
   Bytes payload;
@@ -134,6 +221,18 @@ inline Bytes SheetWith(const std::vector<Bytes>& labels) {
   Rec(body, kRecBof, SheetBof());
   for (const Bytes& label : labels) {
     Rec(body, kRecLabelSst, label);
+  }
+  Rec(body, kRecEof, Bytes{});
+  return body;
+}
+
+// A worksheet substream with arbitrary (record id, payload) pairs in order.
+inline Bytes SheetWithRecords(
+    std::initializer_list<std::pair<uint16_t, Bytes>> records) {
+  Bytes body;
+  Rec(body, kRecBof, SheetBof());
+  for (const auto& [id, payload] : records) {
+    Rec(body, id, payload);
   }
   Rec(body, kRecEof, Bytes{});
   return body;

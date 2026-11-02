@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/binary.h"
@@ -239,7 +240,8 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
       return std::unexpected(std::move(cells.error()));
     }
     for (const model::Cell& cell : *cells) {
-      if (cell.sst_index >= workbook->sst.size()) {
+      const auto* text = std::get_if<model::Text>(&cell.value);
+      if (text != nullptr && text->sst_index >= workbook->sst.size()) {
         return std::unexpected(
             Error{"LABELSST shared-string index is out of range"});
       }

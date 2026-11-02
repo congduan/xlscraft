@@ -28,7 +28,8 @@ namespace xlscraft::xls {
 // Decodes the worksheet substream starting at `offset`, a BoundSheet8
 // lbPlyPos ([MS-XLS] §2.4.28). The substream runs from its BOF to the matching
 // EOF; BOF..EOF substreams nested inside it (embedded charts) are skipped.
-// Cell record ids other than LabelSst are skipped until their batch lands.
+// LabelSst, Number, RK, MulRk and BoolErr become cells; other cell records
+// (Blank/MulBlank, Label, Formula) are skipped until their batch lands.
 std::expected<std::vector<model::Cell>, Error> ParseSheet(base::Bytes stream,
                                                           uint32_t offset);
 

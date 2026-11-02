@@ -33,4 +33,14 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_cfb xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m1_xlsx_test)
+
+  add_executable(m2_cell_test m2_cell_test.cc)
+  target_link_libraries(m2_cell_test PRIVATE xlscraft_xls GTest::gtest_main)
+  gtest_discover_tests(m2_cell_test)
+
+  add_executable(m2_xlsx_test m2_xlsx_test.cc cfb_test_util.cc)
+  target_link_libraries(m2_xlsx_test
+                        PRIVATE xlscraft_cfb xlscraft_xls xlscraft_xlsx miniz
+                                GTest::gtest_main)
+  gtest_discover_tests(m2_xlsx_test)
 endif()
