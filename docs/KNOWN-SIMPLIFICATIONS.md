@@ -30,24 +30,56 @@ continuation's `fHighByte` byte.
 **Plan:** rich runs require the style model (M4); phonetic data has no
 SpreadsheetML equivalent and may stay dropped.
 
-### Only LabelSst cells are decoded
+### Only cell-value records are decoded
 
-The worksheet walk turns `LabelSst` records into cells and skips every other
-cell record. `Number`, `RK`, `MulRk`, `BoolErr`, `Blank`, `Formula` and
-`Label` cells therefore disappear from the output until their batches land
-(M2/M3). A sheet that holds only numeric cells converts to an empty
-`sheetData`.
+The worksheet walk turns `LabelSst`, `Number`, `RK`, `MulRk` and `BoolErr`
+records into cells. `Blank`, `MulBlank`, `Label` and `Formula` still pass
+through unread, so a sheet that holds only those converts to an empty or
+partial `sheetData`. `Label` (an inline BIFF8 string) is rare in files written
+by Excel itself; `Formula` arrives in M3.
 
-**Plan:** M2 adds numeric cells; M3 adds formulas.
+**Plan:** M2 fills in `Blank`/`MulBlank`; M3 adds formulas.
 
 ### `ixfe` is carried but not yet written
 
-`model::Cell::xf_index` keeps the LabelSst `ixfe`, but no styles part exists
-yet, so cells are emitted without an `s` attribute and all text uses Excel's
-default font. Column widths and row heights are likewise not emitted.
+Every decoded cell keeps its raw `ixfe` in `model::Cell::xf_index`, but no
+styles part exists yet, so cells are emitted without an `s` attribute and all
+values use Excel's default formatting. Column widths and row heights are
+likewise not emitted.
 
-**Plan:** M2 introduces the styles skeleton; M4 completes fonts, fills,
+**Plan:** M2 batch 2 introduces the styles skeleton; M4 completes fonts, fills,
 borders, number formats and geometry.
+
+## Numeric cells (M2 batch 1, 2026-11-03)
+
+### Number formats are not applied, so dates look like serials
+
+SpreadsheetML distinguishes a date from a number only through the cell's
+number format. Until XF/Format parsing lands, a `Number`/`RK` cell that Excel
+displays as a date (for example 45000 shown as 2023-03-15) is written as the
+raw serial `45000`. The value is preserved exactly; only its presentation is
+missing.
+
+**Plan:** M2 batch 2 wires `ixfe` to `cellXfs`; M4 adds `numFmt` entries.
+
+### Non-finite numeric cells are rejected
+
+`Number` and `RK` can encode IEEE 754 NaN or infinity in a hostile or corrupt
+stream, and SpreadsheetML has no literal for either. `Write` returns
+"cell number is not finite" rather than emitting a `<v>` an XML consumer can
+never evaluate.
+
+**Plan:** permanent robustness rule; no lossless representation exists.
+
+### Unknown BoolErr error codes and flags are rejected
+
+`BoolErr` error cells map the eight `BErr` codes ([MS-XLS] §2.5.198.2) to
+their SpreadsheetML literals. Any other code makes `Write` fail with
+"unknown BOOLERR error code"; a record whose `fError` byte is neither 0 nor 1
+is rejected while parsing. Excel only writes the enumerated values, so a
+conforming file is unaffected.
+
+**Plan:** permanent robustness rule.
 
 ### Dialog sheets are treated as worksheets
 
