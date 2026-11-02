@@ -16,8 +16,6 @@
 
 #include <cstdint>
 #include <string>
-#include <string_view>
-#include <vector>
 
 #include "model/workbook.h"
 #include "tests/xls_test_util.h"
