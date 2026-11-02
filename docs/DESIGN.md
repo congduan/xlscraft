@@ -97,6 +97,12 @@ struct Style   { Font font; Fill fill; Border border; NumFmt fmt; Align align; }
 Styles are interned (XF index → canonicalized Style) so the writer can emit a
 styles.xml with deduplicated entries, matching Excel's own dedup behaviour.
 
+Until dedup lands (M4), M2 batch 2 emits one `cellXfs` entry per XF record so
+`ixfe` stays a direct index. The ECMA-376 built-in number format table lives in
+`src/model/number_format.h`: it is format-neutral knowledge shared by the
+writer and its tests, and keeping it out of `src/xlsx/` avoids duplicating the
+ids across layers.
+
 ## 5. Writing (layer4)
 
 Output parts: `[Content_Types].xml`, `_rels/.rels`, `xl/workbook.xml`,
@@ -139,9 +145,12 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ☐ shared/array formulas (M3)
 
 ### 6.4 Styles
-- ☐ XF → font/fill/border/numfmt mapping
-- ☐ FORMAT number format strings
-- ☐ builtin + palette colours
+- ✅ XF → cellXfs mapping (`ixfe` passthrough, `s` attribute)
+- ✅ FORMAT number format strings (custom `<numFmt>`, ECMA-376 built-in table)
+- ◐ FONT basics (name, height, weight/bold, italic, underline, strikeout);
+  palette colours and the remaining effects are M4
+- ☐ fills / borders / alignment / protection
+- ☐ palette colours
 - ☐ column widths / row heights
 
 ### 6.5 Robustness

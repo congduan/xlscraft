@@ -50,8 +50,24 @@ Every implemented record has a `kRecXxx` constant in
 | MulRk | 0x00BD | §2.4.175 | ✅ | `M2CellTest.DecodesMulRkIntoOneCellPerEntry` |
 | BoolErr — Boolean | 0x0205 | §2.4.24 | ✅ | `M2CellTest.DecodesBoolErrBoolean`, `M2XlsxTest.WritesBooleanAndErrorCells` |
 | BoolErr — error code (`BErr`) | 0x0205 | §2.4.24 | ✅ | `M2CellTest.DecodesBoolErrErrorCode`, `M2XlsxTest.RejectsUnknownErrorCode` |
-| Cell `ixfe` preserved verbatim | — | §2.5.19 | ✅ | `DecodesNumber`, `DecodesRkPureInteger`, `DecodesMulRkIntoOneCellPerEntry` (mapping lands in M2 batch 2) |
+| Cell `ixfe` preserved | — | §2.5.19 | ✅ | `DecodesNumber`, `DecodesRkPureInteger`, `DecodesMulRkIntoOneCellPerEntry` (mapped to `s` in M2 batch 2) |
 | Numeric `<c>` without `t`, shortest round-trip `<v>` | — | ECMA-376 §18.3.1.4 | ✅ | `M2XlsxTest.UsesShortestRoundTripDoubleText`, `NormalizesNegativeZero`, `ConvertsNumericWorkbookEndToEnd` |
+
+## Styles (M2 batch 2)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| XF — `ifnt` / `ifmt` / `fStyle` / `ixfParent` | 0x00E0 | §2.4.173 | ✅ | `M2StylesTest.ParsesXfFontAndFormat` |
+| XF — collection order is the `ixfe` index | 0x00E0 | §2.5.19 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesCustomNumberFormatAndCellXf` |
+| Font — name, height, colour index, weight, attribute bits | 0x0031 | §2.4.146 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesFontFlagsAndFontId` |
+| Format — `ifmt` + compressed `XLUnicodeString` | 0x041E | §2.4.166 | ✅ | `ParsesXfFontAndFormat` |
+| Format — UTF-16 string (`fHighByte` 1) | 0x041E | §2.4.166 | ✅ | `DecodesUtf16FormatString` |
+| Built-in number format table (ECMA-376 §18.8.30 list) | — | ECMA-376 §18.8.30 | ✅ | `M2StylesTest.BuiltinNumberFormatTable` |
+| `<numFmts>` for non-built-in ids (custom ≥ 164, locale-dependent 5-8/41-44) | — | ECMA-376 §18.8.30 | ✅ | `M2XlsxTest.WritesCustomNumberFormatAndCellXf`, `WritesLocaleDependentFormatRecord`, `ConvertsStyledWorkbookEndToEnd` |
+| Built-in id referenced without a `<numFmt>` entry | — | ECMA-376 §18.8.30 | ✅ | `M2XlsxTest.BuiltinNumberFormatIsNotEmitted` |
+| `s` attribute (`ixfe` → cellXfs index) | — | ECMA-376 §18.3.1.4 | ✅ | `WritesCustomNumberFormatAndCellXf`, `ConvertsStyledWorkbookEndToEnd` |
+| `xl/styles.xml` part, Content_Types override, workbook relationship | — | ECMA-376 Part 2 | ✅ | `M2XlsxTest.AddsStylesPartAndRelationships` |
+| Styles part omitted when the stream has no style records | — | — | ✅ | `M1XlsxTest.WritesTheRequiredParts`, `M2XlsxTest.WritesNumberCellWithoutTypeAttribute` |
 
 ## xlsx output (M1 batch 2)
 
@@ -60,7 +76,10 @@ The writer is asserted at XML-fragment level, not just "conversion succeeded"
 `xl/workbook.xml`, `xl/_rels/workbook.xml.rels`, `xl/worksheets/sheetN.xml`
 and `xl/sharedStrings.xml`. M2 batch 1 adds type-less numeric cells
 (`tests/m2_xlsx_test.cc`): exact `<c>`/`<v>` text, `t="b"`, `t="e"` and the
-no-`s`-attribute rule while styles are still unmapped.
+no-`s`-attribute rule while styles are still unmapped. M2 batch 2 adds
+`xl/styles.xml` (`tests/m2_xlsx_test.cc`): `<numFmts>` for custom codes,
+`<fonts>`, `cellXfs`, and the `s="<ixfe>"` attribute on every cell once the
+workbook carries style records.
 
 ## Robustness cases
 
@@ -90,6 +109,12 @@ no-`s`-attribute rule while styles are still unmapped.
 | Number / RK / MulRk / BoolErr record too short | `M2CellTest.NumberTooShortIsError`, `RkTooShortIsError`, `MulRkTooShortIsError`, `BoolErrTooShortIsError` |
 | MulRk RkRec array truncated | `M2CellTest.MulRkTruncatedArrayIsError` |
 | MulRk column outside A..IV | `M2CellTest.MulRkColumnOutsideGridIsError` |
+| XF record too short | `M2StylesTest.XfTooShortIsError` |
+| FORMAT string past the end of its record | `M2StylesTest.FormatTruncatedStringIsError` |
+| FONT record / font name too short | `M2StylesTest.FontTooShortIsError`, `FontNamePastEndIsError` |
+| XF font index outside the FONT collection | `M2StylesTest.XfFontIndexOutOfRangeIsError`, `XfFontIndexWithoutFontsIsError` |
+| Cell `ixfe` outside the XF collection (parser) | `M2StylesTest.CellXfIndexOutOfRangeIsError` |
+| Cell `ixfe` / XF font index outside the tables (writer) | `M2XlsxTest.RejectsCellXfOutOfRange`, `RejectsXfFontOutOfRange` |
 | Non-finite Number/RK value (writer) | `M2XlsxTest.RejectsNonFiniteNumbers` |
 | Unknown BoolErr error code (writer) | `M2XlsxTest.RejectsUnknownErrorCode` |
 | Cell references an unknown shared string (writer) | `M1XlsxTest.RejectsCellWithUnknownSharedString` |

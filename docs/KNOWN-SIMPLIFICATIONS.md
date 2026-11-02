@@ -40,27 +40,36 @@ by Excel itself; `Formula` arrives in M3.
 
 **Plan:** M2 fills in `Blank`/`MulBlank`; M3 adds formulas.
 
-### `ixfe` is carried but not yet written
+## Styles skeleton (M2 batch 2, 2026-11-03)
 
-Every decoded cell keeps its raw `ixfe` in `model::Cell::xf_index`, but no
-styles part exists yet, so cells are emitted without an `s` attribute and all
-values use Excel's default formatting. Column widths and row heights are
-likewise not emitted.
+### Only the XF/FORMAT/FONT skeleton is mapped
 
-**Plan:** M2 batch 2 introduces the styles skeleton; M4 completes fonts, fills,
-borders, number formats and geometry.
+`model::Styles` records the XF collection, custom FORMAT strings and FONT
+records. The writer emits `xl/styles.xml` with `<numFmts>` for every FORMAT id
+that ECMA-376 §18.8.30 does not define (all custom ids plus the locale-
+dependent 5-8 and 41-44), `<fonts>` and one `cellXfs` entry per XF, so each
+cell's `ixfe` is written as `s="<ixfe>"`. Number formats therefore now apply:
+a cell whose XF references built-in id 14 (date) or a custom `"0.00"` renders
+as such in a consumer.
+
+Fills, borders, alignment, protection and font colours are still defaulted
+(`fillId`/`borderId` 0, no `<color>`); M4 maps them. Style XFs (`fStyle` 1)
+are emitted verbatim as cellXfs entries so the index stays a direct
+passthrough; M4 may split them into `cellStyleXfs`. Column widths and row
+heights are still not emitted.
+
+**Plan:** M4 completes the visual mapping and geometry.
+
+### FORMAT strings do not span Continue records
+
+`Format` is decoded from a single record. [MS-XLS] §2.4.166 caps the format
+string at 255 characters and a BIFF8 record holds up to 8224 bytes, so a
+conforming producer never splits one; a hand-crafted stream that does is
+rejected as "FORMAT string out of bounds" rather than reassembled.
+
+**Plan:** permanent unless a real corpus shows a producer that splits them.
 
 ## Numeric cells (M2 batch 1, 2026-11-03)
-
-### Number formats are not applied, so dates look like serials
-
-SpreadsheetML distinguishes a date from a number only through the cell's
-number format. Until XF/Format parsing lands, a `Number`/`RK` cell that Excel
-displays as a date (for example 45000 shown as 2023-03-15) is written as the
-raw serial `45000`. The value is preserved exactly; only its presentation is
-missing.
-
-**Plan:** M2 batch 2 wires `ixfe` to `cellXfs`; M4 adds `numFmt` entries.
 
 ### Non-finite numeric cells are rejected
 
