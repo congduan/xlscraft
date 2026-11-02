@@ -33,14 +33,14 @@ else()
 endif()
 
 include(FetchContent)
+# miniz 3.0.2 declares cmake_minimum_required(VERSION 3.0), which CMake >= 4
+# rejects (compatibility with < 3.5 removed). CMAKE_POLICY_VERSION_MINIMUM is
+# the official CMake 4 opt-out; it must be set before any FetchContent runs.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 FetchContent_Declare(
   miniz
   GIT_REPOSITORY https://github.com/richgel999/miniz.git
   GIT_TAG 3.0.2
-  # miniz 3.0.2 declares compatibility with CMake < 3.5, which CMake >= 4
-  # rejects outright. Raise the floor before MakeAvailable.
-  PATCH_COMMAND git checkout -- . && git apply --ignore-whitespace
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/miniz-cmake4.patch || true
 )
 FetchContent_Declare(
   pugixml

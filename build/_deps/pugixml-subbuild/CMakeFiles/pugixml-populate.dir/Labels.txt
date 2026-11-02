@@ -1,0 +1,14 @@
+# Target labels
+ pugixml-populate
+# Source files and their labels
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/CMakeFiles/pugixml-populate
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/CMakeFiles/pugixml-populate.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/CMakeFiles/pugixml-populate-complete.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-build.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-configure.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-download.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-install.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-mkdir.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-patch.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-test.rule
+/home/ubuntu/xlscraft/build/_deps/pugixml-subbuild/pugixml-populate-prefix/src/pugixml-populate-stamp/pugixml-populate-update.rule

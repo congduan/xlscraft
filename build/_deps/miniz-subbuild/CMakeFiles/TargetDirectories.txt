@@ -1,0 +1,3 @@
+/home/ubuntu/xlscraft/build/_deps/miniz-subbuild/CMakeFiles/miniz-populate.dir
+/home/ubuntu/xlscraft/build/_deps/miniz-subbuild/CMakeFiles/edit_cache.dir
+/home/ubuntu/xlscraft/build/_deps/miniz-subbuild/CMakeFiles/rebuild_cache.dir

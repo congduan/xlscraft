@@ -1,0 +1,2 @@
+/usr/bin/ar qc libxlscraft_cfb.a CMakeFiles/xlscraft_cfb.dir/cfb_reader.cc.o CMakeFiles/xlscraft_cfb.dir/cfb_writer.cc.o
+/usr/bin/ranlib libxlscraft_cfb.a
