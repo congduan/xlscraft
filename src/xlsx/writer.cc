@@ -113,18 +113,30 @@ std::string XmlSafe(std::string_view text) {
       len = 4;
       cp = byte & 0x07;
     }
-    bool valid = len != 0 && i + len <= text.size();
-    for (size_t k = 1; valid && k < len; ++k) {
+    // Number of bytes consumed for a malformed sequence: the whole
+    // sequence length when it parses as a sequence, otherwise the single
+    // leading byte.
+    size_t step = 1;
+    for (size_t k = 1; len != 0 && k < len && i + k < text.size(); ++k) {
       const auto cont = static_cast<unsigned char>(text[i + k]);
       if ((cont & 0xC0) != 0x80) {
-        valid = false;
-      } else {
-        cp = (cp << 6) | (cont & 0x3F);
+        break;
       }
+      cp = (cp << 6) | (cont & 0x3F);
+      step = k + 1;
     }
-    if (!valid) {
+    if (len == 0 || step < len) {
       append_replacement(out);
-      ++i;
+      i += step;
+      continue;
+    }
+    // Enforce shortest form and the Unicode scalar range: overlong
+    // sequences (e.g. E0 80 80) and anything above U+10FFFF (e.g.
+    // F4 90 80 80) are malformed UTF-8, not characters.
+    static constexpr uint32_t kMinCpByLen[4] = {0, 0x80, 0x800, 0x10000};
+    if (cp < kMinCpByLen[len - 1] || cp > 0x10FFFF) {
+      append_replacement(out);
+      i += len;
       continue;
     }
     // Reject surrogates, C1 controls, and the non-characters

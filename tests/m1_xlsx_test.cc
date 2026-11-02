@@ -240,12 +240,58 @@ TEST(M1XlsxTest, ReplacesXmlNonCharactersAndInvalidUtf8) {
   ASSERT_TRUE(package.has_value()) << package.error().message;
   const std::string strings = Part(*package, "xl/sharedStrings.xml");
   // Every forbidden byte sequence collapses to U+FFFD: U+FFFE, U+FFFF,
-  // the encoded surrogate, DEL, C1 U+0085, and the truncated tail.
+  // the encoded surrogate, DEL, C1 U+0085, and the truncated 2-byte tail.
   const std::string expected =
       "<si><t>x\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD"
-      "\xEF\xBF\xBD\xEF\xBF\xBD</t></si>";
+      "\xEF\xBF\xBD</t></si>";
   EXPECT_NE(strings.find(expected), std::string::npos) << strings;
   EXPECT_EQ(strings.find("\xC2\x85"), std::string::npos) << strings;
+}
+
+TEST(M1XlsxTest, ReplacesOverlongAndOutOfRangeUtf8) {
+  model::Workbook workbook;
+  workbook.sst = {
+      // Overlong encodings (C0 80, E0 80 80, F0 80 80 80) and beyond the
+      // Unicode scalar range (F4 90 80 80). C0 80 has no valid lead byte,
+      // so both bytes are replaced individually; the other three sequences
+      // parse but fail the shortest-form / range checks as one unit.
+      "a\xC0\x80"
+      "b\xE0\x80\x80"
+      "c\xF0\x80\x80\x80"
+      "d\xF4\x90\x80\x80"};
+  workbook.sst_total = 1;
+  workbook.sheets.push_back(Sheet("S", {TextCell(0, 0, 0)}));
+
+  auto package = Write(workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+  const std::string strings = Part(*package, "xl/sharedStrings.xml");
+  const std::string expected =
+      "<si><t>a\xEF\xBF\xBD\xEF\xBF\xBD"
+      "b\xEF\xBF\xBD"
+      "c\xEF\xBF\xBD"
+      "d\xEF\xBF\xBD</t></si>";
+  EXPECT_NE(strings.find(expected), std::string::npos) << strings;
+}
+
+TEST(M1XlsxTest, ResyncsAfterInterruptedUtf8Sequence) {
+  model::Workbook workbook;
+  workbook.sst = {
+      // E2 82 41: a 3-byte lead and one valid continuation followed by an
+      // invalid byte with more text afterward. The parser must consume the
+      // bytes it actually validated (the lead and the continuation) so the
+      // trailing text is preserved, then replace the sequence with U+FFFD.
+      "x\xE2\x82"
+      "41y"};
+  workbook.sst_total = 1;
+  workbook.sheets.push_back(Sheet("S", {TextCell(0, 0, 0)}));
+
+  auto package = Write(workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+  const std::string strings = Part(*package, "xl/sharedStrings.xml");
+  const std::string expected =
+      "<si><t>x\xEF\xBF\xBD"
+      "41y</t></si>";
+  EXPECT_NE(strings.find(expected), std::string::npos) << strings;
 }
 
 TEST(M1XlsxTest, SanitizesHostileSheetName) {
