@@ -17,13 +17,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/binary.h"
 #include "base/charset.h"
-#include "base/utf8.h"
 #include "xls/record_codes.h"
+#include "xls/sheet_parser.h"
+#include "xls/sst.h"
+#include "xls/unicode.h"
 
 namespace xlscraft::xls {
 namespace {
@@ -50,47 +54,6 @@ constexpr uint16_t kSheetTypeShift = 8;
 constexpr size_t kBofFieldSize = 4;  // vers (2) + dt (2)
 constexpr uint16_t kBofVersBiff8 = 0x0600;
 constexpr uint16_t kBofDtGlobals = 0x0005;
-
-// U+FFFD, emitted for bytes that no code page can decode.
-constexpr uint32_t kReplacementCharacter = 0xFFFD;
-
-std::string DecodeLatin1(Bytes in) {
-  std::string out;
-  out.reserve(in.size());
-  for (const uint8_t c : in) {
-    base::AppendUtf8(out, c);
-  }
-  return out;
-}
-
-// Decodes `in` as UTF-16LE code units. Lone surrogates become U+FFFD.
-std::string DecodeUtf16(Bytes in) {
-  std::string out;
-  out.reserve(in.size() / 2);
-  for (size_t i = 0; i + 1 < in.size(); i += 2) {
-    uint32_t cp = base::U16(in, i);
-    if (cp >= 0xD800 && cp <= 0xDBFF && i + 4 <= in.size()) {
-      const uint32_t low = base::U16(in, i + 2);
-      if (low >= 0xDC00 && low <= 0xDFFF) {
-        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
-        i += 2;
-      }
-    }
-    if (cp >= 0xD800 && cp <= 0xDFFF) {
-      cp = kReplacementCharacter;
-    }
-    base::AppendUtf8(out, cp);
-  }
-  return out;
-}
-
-// ShortXLUnicodeString with fHighByte == 0 stores one byte per character,
-// each byte directly representing U+0000..U+00FF ([MS-XLS] §2.5.240). It is
-// NOT text in the workbook's ANSI code page — decode as Latin-1 regardless of
-// the CodePage record.
-std::string DecodeShortString(Bytes in) {
-  return DecodeLatin1(in);
-}
 
 std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec) {
   const Bytes data = rec.data;
@@ -138,13 +101,46 @@ std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec) {
     default:
       return std::unexpected(Error{"BOUNDSHEET dt is not a known sheet type"});
   }
-  entry.name = high_byte ? DecodeUtf16(chars) : DecodeShortString(chars);
+  entry.name =
+      high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
   return entry;
+}
+
+// Consumes the SST and the Continue records that follow it. The SST payload is
+// the first segment; each record after it extends the table. Any other record
+// ends the chain and is returned through `pending` for the caller to handle.
+std::expected<void, Error> ReadSstChain(RecordStream& records, Record first,
+                                        std::optional<Record>& pending,
+                                        model::Workbook& workbook) {
+  std::vector<Bytes> segments{first.data};
+  for (;;) {
+    auto next = records.Next();
+    if (!next) {
+      return std::unexpected(std::move(next.error()));
+    }
+    if (!next->has_value()) {
+      // End of stream while the chain was open: let the globals loop report
+      // the missing EOF, which names the real problem.
+      return {};
+    }
+    if ((*next)->id != kRecContinue) {
+      pending = **next;
+      break;
+    }
+    segments.push_back((*next)->data);
+  }
+  auto strings = ParseSst(segments);
+  if (!strings) {
+    return std::unexpected(std::move(strings.error()));
+  }
+  workbook.sst_total = strings->total;
+  workbook.sst = std::move(strings->strings);
+  return {};
 }
 
 }  // namespace
 
-std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
+std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
   RecordStream records(stream);
   auto first = records.Next();
   if (!first) {
@@ -172,15 +168,22 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
   }
 
   model::Workbook workbook;
+  bool has_sst = false;
+  std::optional<Record> pending;
   for (;;) {
-    auto next = records.Next();
-    if (!next) {
-      return std::unexpected(std::move(next.error()));
+    if (!pending.has_value()) {
+      auto next = records.Next();
+      if (!next) {
+        return std::unexpected(std::move(next.error()));
+      }
+      if (!next->has_value()) {
+        return std::unexpected(Error{"workbook globals have no EOF"});
+      }
+      pending = **next;
     }
-    if (!next->has_value()) {
-      return std::unexpected(Error{"workbook globals have no EOF"});
-    }
-    const Record& rec = **next;
+    const Record rec = *pending;
+    pending.reset();
+
     if (rec.id == kRecEof) {
       break;
     }
@@ -202,11 +205,46 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
         workbook.sheets.push_back(std::move(*sheet));
         break;
       }
+      case kRecSst: {
+        if (has_sst) {
+          return std::unexpected(Error{"duplicate SST record"});
+        }
+        has_sst = true;
+        auto read = ReadSstChain(records, rec, pending, workbook);
+        if (!read) {
+          return std::unexpected(std::move(read.error()));
+        }
+        break;
+      }
       default:
         // Unknown records are skipped: RecordStream already consumed exactly
         // `rec.size` payload bytes.
         break;
     }
+  }
+  return workbook;
+}
+
+std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
+  auto workbook = ParseGlobals(stream);
+  if (!workbook) {
+    return workbook;
+  }
+  for (auto& sheet : workbook->sheets) {
+    if (!model::IsWritable(sheet.type)) {
+      continue;
+    }
+    auto cells = ParseSheet(stream, sheet.boundsheet_pos);
+    if (!cells) {
+      return std::unexpected(std::move(cells.error()));
+    }
+    for (const model::Cell& cell : *cells) {
+      if (cell.sst_index >= workbook->sst.size()) {
+        return std::unexpected(
+            Error{"LABELSST shared-string index is out of range"});
+      }
+    }
+    sheet.cells = std::move(*cells);
   }
   return workbook;
 }

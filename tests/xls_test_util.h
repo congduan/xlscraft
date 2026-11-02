@@ -1,0 +1,175 @@
+// Copyright 2026 The xlscraft Authors. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#ifndef TESTS_XLS_TEST_UTIL_H_
+#define TESTS_XLS_TEST_UTIL_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "model/workbook.h"
+#include "xls/record_codes.h"
+
+namespace xlscraft::xls::test {
+
+using Bytes = std::vector<uint8_t>;
+
+inline void Put16(Bytes& out, uint16_t value) {
+  out.push_back(static_cast<uint8_t>(value & 0xFF));
+  out.push_back(static_cast<uint8_t>(value >> 8));
+}
+
+inline void Put32(Bytes& out, uint32_t value) {
+  Put16(out, static_cast<uint16_t>(value & 0xFFFF));
+  Put16(out, static_cast<uint16_t>(value >> 16));
+}
+
+// Overwrites a little-endian u32 already present in `out`.
+inline void Set32(Bytes& out, size_t at, uint32_t value) {
+  for (size_t i = 0; i < 4; ++i) {
+    out[at + i] = static_cast<uint8_t>(value >> (8 * i));
+  }
+}
+
+// Wraps `payload` in a BIFF8 record header ([MS-XLS] §2.1.4).
+inline void Rec(Bytes& out, uint16_t id, const Bytes& payload) {
+  Put16(out, id);
+  Put16(out, static_cast<uint16_t>(payload.size()));
+  out.insert(out.end(), payload.begin(), payload.end());
+}
+
+inline Bytes BofWith(uint16_t vers, uint16_t dt) {
+  Bytes payload;
+  Put16(payload, vers);
+  Put16(payload, dt);
+  Put16(payload, 0x0DBB);  // rupBuild
+  Put16(payload, 0x07CD);  // rupYear
+  return payload;
+}
+
+// A minimal but structurally valid globals BOF: vers=0x0600, dt=0x0005.
+inline Bytes Bof() {
+  return BofWith(0x0600, 0x0005);
+}
+
+// A worksheet substream BOF: vers=0x0600, dt=0x0010.
+inline Bytes SheetBof() {
+  return BofWith(0x0600, 0x0010);
+}
+
+inline Bytes CodepagePayload(uint16_t codepage) {
+  Bytes payload;
+  Put16(payload, codepage);
+  return payload;
+}
+
+// BoundSheet8 with a compressed (fHighByte = 0) name. Each character is one
+// byte, so the input is limited to code points below 0x100.
+inline Bytes BoundSheetCompressed(uint32_t pos, uint16_t grbit,
+                                  std::string_view name) {
+  Bytes payload;
+  Put32(payload, pos);
+  Put16(payload, grbit);
+  payload.push_back(static_cast<uint8_t>(name.size()));
+  payload.push_back(0x00);
+  for (const char c : name) {
+    payload.push_back(static_cast<uint8_t>(c));
+  }
+  return payload;
+}
+
+inline Bytes BoundSheetUtf16(uint32_t pos, uint16_t grbit,
+                             std::u16string_view name) {
+  Bytes payload;
+  Put32(payload, pos);
+  Put16(payload, grbit);
+  payload.push_back(static_cast<uint8_t>(name.size()));
+  payload.push_back(0x01);
+  for (const char16_t c : name) {
+    Put16(payload, static_cast<uint16_t>(c));
+  }
+  return payload;
+}
+
+inline Bytes LabelSst(uint16_t row, uint16_t col, uint16_t xf, uint32_t isst) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  Put32(payload, isst);
+  return payload;
+}
+
+// SST payload with compressed strings; counts equal the number of strings.
+inline Bytes Sst(std::initializer_list<std::string_view> strings) {
+  Bytes payload;
+  Put32(payload, static_cast<uint32_t>(strings.size()));
+  Put32(payload, static_cast<uint32_t>(strings.size()));
+  for (const std::string_view text : strings) {
+    Put16(payload, static_cast<uint16_t>(text.size()));
+    payload.push_back(0x00);
+    payload.insert(payload.end(), text.begin(), text.end());
+  }
+  return payload;
+}
+
+// A worksheet substream: BOF, one LabelSst record per payload, then EOF.
+inline Bytes SheetWith(const std::vector<Bytes>& labels) {
+  Bytes body;
+  Rec(body, kRecBof, SheetBof());
+  for (const Bytes& label : labels) {
+    Rec(body, kRecLabelSst, label);
+  }
+  Rec(body, kRecEof, Bytes{});
+  return body;
+}
+
+struct SheetPlan {
+  std::string name;
+  uint16_t grbit = 0;
+  Bytes body;  // BOF..EOF, empty for substreams a batch does not read
+};
+
+// Builds globals with one BoundSheet8 per plan, appends each plan's substream
+// and patches lbPlyPos so it points at the substream's absolute offset.
+inline Bytes BuildWorkbook(std::vector<SheetPlan> sheets,
+                           const Bytes& sst = Bytes{}) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecCodepage, CodepagePayload(1252));
+  if (!sst.empty()) {
+    Rec(stream, kRecSst, sst);
+  }
+  std::vector<size_t> pos_at;
+  pos_at.reserve(sheets.size());
+  for (const SheetPlan& sheet : sheets) {
+    pos_at.push_back(stream.size() + 4);  // after the record header
+    Rec(stream, kRecBoundSheet,
+        BoundSheetCompressed(0, sheet.grbit, sheet.name));
+  }
+  Rec(stream, kRecEof, Bytes{});
+  for (size_t i = 0; i < sheets.size(); ++i) {
+    Set32(stream, pos_at[i], static_cast<uint32_t>(stream.size()));
+    stream.insert(stream.end(), sheets[i].body.begin(), sheets[i].body.end());
+  }
+  return stream;
+}
+
+}  // namespace xlscraft::xls::test
+
+#endif  // TESTS_XLS_TEST_UTIL_H_

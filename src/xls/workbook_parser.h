@@ -24,9 +24,13 @@
 namespace xlscraft::xls {
 
 // Parses the workbook globals substream ([MS-XLS] §2.1.7.2): the records
-// between the first BOF and the matching EOF. `stream` is the whole Workbook
-// stream; sheet substreams are located later through SheetEntry::boundsheet_pos
-// and are not read here.
+// between the first BOF and the matching EOF. Sheet substreams are not read;
+// use ParseWorkbook for the whole stream.
+std::expected<model::Workbook, Error> ParseGlobals(base::Bytes stream);
+
+// Parses the whole Workbook stream: the globals substream, then every
+// worksheet substream located by SheetEntry::boundsheet_pos. Macro, chart and
+// VBA substreams are kept in the sheet table but their cells are not read.
 std::expected<model::Workbook, Error> ParseWorkbook(base::Bytes stream);
 
 }  // namespace xlscraft::xls

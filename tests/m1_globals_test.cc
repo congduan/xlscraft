@@ -20,77 +20,22 @@
 #include <vector>
 
 #include "model/workbook.h"
+#include "tests/xls_test_util.h"
 #include "xls/record_codes.h"
 #include "xls/workbook_parser.h"
 
 namespace xlscraft::xls {
 namespace {
 
-using Bytes = std::vector<uint8_t>;
-
-void Put16(Bytes& out, uint16_t value) {
-  out.push_back(static_cast<uint8_t>(value & 0xFF));
-  out.push_back(static_cast<uint8_t>(value >> 8));
-}
-
-void Put32(Bytes& out, uint32_t value) {
-  Put16(out, static_cast<uint16_t>(value & 0xFFFF));
-  Put16(out, static_cast<uint16_t>(value >> 16));
-}
-
-// Wraps `payload` in a BIFF8 record header ([MS-XLS] §2.1.4).
-void Rec(Bytes& out, uint16_t id, const Bytes& payload) {
-  Put16(out, id);
-  Put16(out, static_cast<uint16_t>(payload.size()));
-  out.insert(out.end(), payload.begin(), payload.end());
-}
-
-Bytes BofWith(uint16_t vers, uint16_t dt) {
-  Bytes payload;
-  Put16(payload, vers);
-  Put16(payload, dt);
-  Put16(payload, 0x0DBB);  // rupBuild
-  Put16(payload, 0x07CD);  // rupYear
-  return payload;
-}
-
-// A minimal but structurally valid BOF: vers=0x0600, dt=0x0005 (globals).
-Bytes Bof() {
-  return BofWith(0x0600, 0x0005);
-}
-
-Bytes CodepagePayload(uint16_t codepage) {
-  Bytes payload;
-  Put16(payload, codepage);
-  return payload;
-}
-
-// BoundSheet8 with a compressed (fHighByte = 0) name. Each character is one
-// byte, so the input is limited to code points below 0x100.
-Bytes BoundSheetCompressed(uint32_t pos, uint16_t grbit,
-                           std::string_view name) {
-  Bytes payload;
-  Put32(payload, pos);
-  Put16(payload, grbit);
-  payload.push_back(static_cast<uint8_t>(name.size()));
-  payload.push_back(0x00);
-  for (const char c : name) {
-    payload.push_back(static_cast<uint8_t>(c));
-  }
-  return payload;
-}
-
-Bytes BoundSheetUtf16(uint32_t pos, uint16_t grbit, std::u16string_view name) {
-  Bytes payload;
-  Put32(payload, pos);
-  Put16(payload, grbit);
-  payload.push_back(static_cast<uint8_t>(name.size()));
-  payload.push_back(0x01);
-  for (const char16_t c : name) {
-    Put16(payload, static_cast<uint16_t>(c));
-  }
-  return payload;
-}
+using test::Bof;
+using test::BofWith;
+using test::BoundSheetCompressed;
+using test::BoundSheetUtf16;
+using test::Bytes;
+using test::CodepagePayload;
+using test::Put16;
+using test::Put32;
+using test::Rec;
 
 TEST(M1GlobalsTest, ParsesCodepageAndSheetIndex) {
   Bytes stream;
@@ -101,7 +46,7 @@ TEST(M1GlobalsTest, ParsesCodepageAndSheetIndex) {
   Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0300, 0x0002, "Gamma"));
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   EXPECT_EQ(workbook->codepage, 1252);
   EXPECT_EQ(workbook->codepage_name, "windows-1252");
@@ -133,7 +78,7 @@ TEST(M1GlobalsTest, SheetTypeDecodesFromGrbitHighByte) {
   Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0400, 0x0600, "VBA"));
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   ASSERT_EQ(workbook->sheets.size(), 4u);
   EXPECT_EQ(workbook->sheets[0].type, model::SheetType::kWorksheet);
@@ -152,7 +97,7 @@ TEST(M1GlobalsTest, ReservedHsStateIsError) {
   Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0100, 0x0003, "X"));
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("hsState"), std::string::npos);
 }
@@ -164,7 +109,7 @@ TEST(M1GlobalsTest, UnknownSheetTypeIsError) {
       BoundSheetCompressed(0x0100, 0x0300, "Dlg"));  // dt 3: dialog, unused
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("sheet type"), std::string::npos);
 }
@@ -173,7 +118,7 @@ TEST(M1GlobalsTest, BofTooShortIsError) {
   Bytes stream;
   Rec(stream, kRecBof, Bytes{0x00, 0x06});  // only vers, no dt
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("too short"), std::string::npos);
 }
@@ -182,7 +127,7 @@ TEST(M1GlobalsTest, BofWrongVersionIsError) {
   Bytes stream;
   Rec(stream, kRecBof, BofWith(0x0500, 0x0005));  // BIFF5
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("BIFF8"), std::string::npos);
 }
@@ -191,7 +136,7 @@ TEST(M1GlobalsTest, BofWrongSubstreamIsError) {
   Bytes stream;
   Rec(stream, kRecBof, BofWith(0x0600, 0x0010));  // dt 0x0010: worksheet
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("globals"), std::string::npos);
 }
@@ -201,13 +146,13 @@ TEST(M1GlobalsTest, MissingBofIsError) {
   Rec(stream, kRecCodepage, CodepagePayload(1252));
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("BOF"), std::string::npos);
 }
 
 TEST(M1GlobalsTest, EmptyStreamIsError) {
-  auto workbook = ParseWorkbook(Bytes{});
+  auto workbook = ParseGlobals(Bytes{});
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("empty"), std::string::npos);
 }
@@ -219,7 +164,7 @@ TEST(M1GlobalsTest, RecordPayloadPastEndIsError) {
   Put16(stream, 10);  // declares ten bytes, only two follow
   Put16(stream, 1252);
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("out of bounds"), std::string::npos);
 }
@@ -229,7 +174,7 @@ TEST(M1GlobalsTest, TruncatedRecordHeaderIsError) {
   Rec(stream, kRecBof, Bof());
   stream.push_back(0x42);  // half a header
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("truncated"), std::string::npos);
 }
@@ -242,7 +187,7 @@ TEST(M1GlobalsTest, UnknownRecordsAreSkipped) {
   Rec(stream, 0x5678, Bytes{0x00});
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   EXPECT_EQ(workbook->codepage, 1252);
   EXPECT_TRUE(workbook->sheets.empty());
@@ -255,7 +200,7 @@ TEST(M1GlobalsTest, UnicodeCodepageDecodesUtf16SheetName) {
   Rec(stream, kRecBoundSheet, BoundSheetUtf16(0x0400, 0x0000, u"表格"));
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   EXPECT_EQ(workbook->codepage, 1200);
   EXPECT_EQ(workbook->codepage_name, "utf-16le");
@@ -274,7 +219,7 @@ TEST(M1GlobalsTest, CompressedNameIsLatin1RegardlessOfCodepage) {
       BoundSheetCompressed(0x0500, 0x0000, "Caf\xE9\x80"));
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   ASSERT_EQ(workbook->sheets.size(), 1u);
   EXPECT_EQ(workbook->sheets[0].name, "Caf\xC3\xA9\xC2\x80");
@@ -293,7 +238,7 @@ TEST(M1GlobalsTest, BoundSheetNamePastEndIsError) {
   Rec(stream, kRecBoundSheet, payload);
   Rec(stream, kRecEof, Bytes{});
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("out of bounds"), std::string::npos);
 }
@@ -303,7 +248,7 @@ TEST(M1GlobalsTest, MissingEofIsError) {
   Rec(stream, kRecBof, Bof());
   Rec(stream, kRecCodepage, CodepagePayload(1252));
 
-  auto workbook = ParseWorkbook(stream);
+  auto workbook = ParseGlobals(stream);
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("EOF"), std::string::npos);
 }

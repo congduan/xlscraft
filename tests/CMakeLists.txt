@@ -1,5 +1,6 @@
 # Tests land with the first milestone (see docs/DESIGN.md §7).
 if(XLSCRAFT_BUILD_TESTS)
+  include_directories(${CMAKE_SOURCE_DIR})
   include(FetchContent)
   FetchContent_Declare(
     googletest
@@ -14,8 +15,16 @@ if(XLSCRAFT_BUILD_TESTS)
                      SYSTEM EXCLUDE_FROM_ALL)
   endif()
 
+  include(GoogleTest)
   add_executable(m1_globals_test m1_globals_test.cc)
   target_link_libraries(m1_globals_test PRIVATE xlscraft_xls GTest::gtest_main)
-  include(GoogleTest)
   gtest_discover_tests(m1_globals_test)
+
+  add_executable(m1_sst_test m1_sst_test.cc)
+  target_link_libraries(m1_sst_test PRIVATE xlscraft_xls GTest::gtest_main)
+  gtest_discover_tests(m1_sst_test)
+
+  add_executable(m1_sheet_test m1_sheet_test.cc)
+  target_link_libraries(m1_sheet_test PRIVATE xlscraft_xls GTest::gtest_main)
+  gtest_discover_tests(m1_sheet_test)
 endif()
