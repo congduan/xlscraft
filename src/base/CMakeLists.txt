@@ -1,6 +1,6 @@
-add_library(doccraft_base STATIC charset.cc)
-target_include_directories(doccraft_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_compile_features(doccraft_base PUBLIC cxx_std_23)
+add_library(xlscraft_base STATIC charset.cc)
+target_include_directories(xlscraft_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
+target_compile_features(xlscraft_base PUBLIC cxx_std_23)
 
 # Compressed [MS-DOC] pieces are encoded in the document's ANSI code page.
 #
@@ -12,12 +12,12 @@ target_compile_features(doccraft_base PUBLIC cxx_std_23)
 # The previous condition additionally required the library on APPLE, which
 # silently disabled multibyte decoding on macOS when find_library() missed the
 # SDK stub.
-find_path(DOCCRAFT_ICONV_INCLUDE_DIR iconv.h)
-find_library(DOCCRAFT_ICONV_LIBRARY NAMES iconv)
-if(NOT WIN32 AND DOCCRAFT_ICONV_INCLUDE_DIR)
-  target_compile_definitions(doccraft_base PRIVATE DOCCRAFT_HAVE_ICONV)
-  if(DOCCRAFT_ICONV_LIBRARY)
-    target_link_libraries(doccraft_base PRIVATE ${DOCCRAFT_ICONV_LIBRARY})
+find_path(XLSCRAFT_ICONV_INCLUDE_DIR iconv.h)
+find_library(XLSCRAFT_ICONV_LIBRARY NAMES iconv)
+if(NOT WIN32 AND XLSCRAFT_ICONV_INCLUDE_DIR)
+  target_compile_definitions(xlscraft_base PRIVATE XLSCRAFT_HAVE_ICONV)
+  if(XLSCRAFT_ICONV_LIBRARY)
+    target_link_libraries(xlscraft_base PRIVATE ${XLSCRAFT_ICONV_LIBRARY})
   endif()
   message(STATUS "charset: iconv decoding enabled")
 elseif(WIN32)
