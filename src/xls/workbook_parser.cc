@@ -58,7 +58,7 @@ constexpr uint16_t kBofDtGlobals = 0x0005;
 
 // XF ([MS-XLS] §2.4.173): ifnt (2), ifmt (2), then the flag word. The
 // alignment/border/fill body that follows is M4 scope.
-constexpr size_t kXfFixedSize = 6;
+constexpr size_t kXfMinSize = 20;
 constexpr size_t kXfFontOffset = 0;
 constexpr size_t kXfFormatOffset = 2;
 constexpr size_t kXfFlagsOffset = 4;
@@ -152,15 +152,31 @@ std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec) {
   return entry;
 }
 
+// FontIndex ([MS-XLS] §2.5.30): the ifnt value stored in an XF references the
+// font collection, but identifier 4 is skipped — fonts 0-3 are the first four
+// FONT records and identifier 5 references the fifth. Returns the index into
+// the parsed FONT record vector; identifier 4 is a spec-level gap that real
+// writers never emit, so it is rejected as invalid.
+std::expected<uint16_t, Error> NormalizeFontIndex(uint16_t ifnt) {
+  if (ifnt == 4) {
+    return std::unexpected(Error{"XF references undefined font index 4"});
+  }
+  return ifnt < 5 ? ifnt : static_cast<uint16_t>(ifnt - 1);
+}
+
 // XF ([MS-XLS] §2.4.173): a cell's ixfe indexes the collection of XF
 // records in the order they appear in the globals substream.
 std::expected<model::Xf, Error> ParseXf(const Record& rec) {
   const Bytes data = rec.data;
-  if (data.size() < kXfFixedSize) {
+  if (data.size() < kXfMinSize) {
     return std::unexpected(Error{"XF record too short"});
   }
   model::Xf xf;
-  xf.font_index = base::U16(data, kXfFontOffset);
+  auto font_index = NormalizeFontIndex(base::U16(data, kXfFontOffset));
+  if (!font_index) {
+    return std::unexpected(std::move(font_index.error()));
+  }
+  xf.font_index = *font_index;
   xf.format_index = base::U16(data, kXfFormatOffset);
   const uint16_t flags = base::U16(data, kXfFlagsOffset);
   xf.locked = (flags & kXfLockedFlag) != 0;
@@ -364,9 +380,11 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
         break;
     }
   }
-  // XF.ifnt indexes the FONT records collected above; a dangling reference
-  // cannot be expressed in SpreadsheetML, so it is corruption at parse time.
-  // With no FONT record at all, only the implicit default (0) is valid.
+  // FontIndex ([MS-XLS] §2.5.30): ifnt values 0-3 map directly; 4 is a gap
+  // (the built-in fourth font is never a record) and n >= 5 references FONT
+  // record n - 1. ParseXf already normalized ifnt into the fonts vector
+  // index, so a plain bounds check detects corruption here. With no FONT
+  // record at all, only the implicit default (0) is valid.
   for (const model::Xf& xf : workbook.styles.xfs) {
     const bool dangling = workbook.styles.fonts.empty()
                               ? xf.font_index != 0

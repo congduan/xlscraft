@@ -91,12 +91,44 @@ TEST(M2StylesTest, DecodesUtf16FormatString) {
 
 TEST(M2StylesTest, XfTooShortIsError) {
   Bytes globals;
-  Rec(globals, kRecXf, Bytes(5, 0x00));
+  // Excel pads the XF record to 20 bytes; anything shorter is truncated.
+  Rec(globals, kRecXf, Bytes(19, 0x00));
   auto workbook = ParseWorkbook(
       BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("XF"), std::string::npos);
   EXPECT_NE(workbook.error().message.find("too short"), std::string::npos);
+}
+
+// FontIndex ([MS-XLS] §2.5.30): identifier 4 does not exist; identifier 5
+// references the fifth FONT record. XfPayload passes ifnt through, so these
+// cover the parser's normalization into the fonts vector index.
+TEST(M2StylesTest, XfFontIndexSkipsIdentifierFour) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("F0"));
+  Rec(globals, kRecFont, FontPayload("F1"));
+  Rec(globals, kRecFont, FontPayload("F2"));
+  Rec(globals, kRecFont, FontPayload("F3"));
+  Rec(globals, kRecFont, FontPayload("F4"));
+  Rec(globals, kRecXf, XfPayload(5, 0));  // identifier 5 -> fifth record
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.fonts.size(), 5u);
+  EXPECT_EQ(workbook->styles.fonts[4].name, "F4");
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  EXPECT_EQ(workbook->styles.xfs[0].font_index, 4);
+}
+
+TEST(M2StylesTest, XfFontIndexFourIsError) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  Rec(globals, kRecXf, XfPayload(4, 0));  // identifier 4 is undefined
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("font index 4"), std::string::npos);
 }
 
 TEST(M2StylesTest, FormatTruncatedStringIsError) {

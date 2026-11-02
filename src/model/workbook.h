@@ -95,7 +95,7 @@ struct Font {
 // XF ([MS-XLS] §2.4.173): the parts of the record the styles skeleton needs.
 // The alignment, border, fill and protection sub-structures arrive in M4.
 struct Xf {
-  uint16_t font_index = 0;    // ifnt: index into Workbook::styles.fonts
+  uint16_t font_index = 0;    // ifnt, normalized: index into styles.fonts
   uint16_t format_index = 0;  // ifmt: numFmtId (built-in or FORMAT record)
   uint16_t parent = 0;        // ixfParent: index into the XF collection
   bool locked = false;        // grbit.fLocked
