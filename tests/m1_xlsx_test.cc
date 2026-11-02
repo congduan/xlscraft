@@ -259,6 +259,44 @@ TEST(M1XlsxTest, ReplacesXmlControlCharacters) {
       << strings;
 }
 
+TEST(M1XlsxTest, ReplacesXmlNonCharactersAndInvalidUtf8) {
+  model::Workbook workbook;
+  workbook.sst = {
+      // U+FFFE, U+FFFF, a lone UTF-16 surrogate encoded as WTF-8, DEL, C1
+      // control U+0085, and a truncated 3-byte sequence at the end.
+      "x\xEF\xBF\xBE\xEF\xBF\xBF\xED\xA0\x80\x7F\xC2\x85\xE2\x82"};
+  workbook.sst_total = 1;
+  workbook.sheets.push_back(Sheet("S", {TextCell(0, 0, 0)}));
+
+  auto package = Write(workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+  const std::string strings = Part(*package, "xl/sharedStrings.xml");
+  // Every forbidden byte sequence collapses to U+FFFD: U+FFFE, U+FFFF,
+  // the encoded surrogate, DEL, C1 U+0085, and the truncated tail.
+  const std::string expected =
+      "<si><t>x\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD"
+      "\xEF\xBF\xBD\xEF\xBF\xBD</t></si>";
+  EXPECT_NE(strings.find(expected), std::string::npos) << strings;
+  EXPECT_EQ(strings.find("\xC2\x85"), std::string::npos) << strings;
+}
+
+TEST(M1XlsxTest, SanitizesHostileSheetName) {
+  model::Workbook workbook;
+  workbook.sst = {"cell"};
+  workbook.sst_total = 1;
+  workbook.sheets.push_back(
+      Sheet("Bad\x01\xEF\xBF\xBEName", {TextCell(0, 0, 0)}));
+
+  auto package = Write(workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+  const std::string xml = Part(*package, "xl/workbook.xml");
+  EXPECT_EQ(xml.find("\x01"), std::string::npos) << xml;
+  EXPECT_EQ(xml.find("\xEF\xBF\xBE"), std::string::npos) << xml;
+  EXPECT_NE(xml.find("name=\"Bad\xEF\xBF\xBD\xEF\xBF\xBDName\""),
+            std::string::npos)
+      << xml;
+}
+
 TEST(M1XlsxTest, EmptyWorksheetHasSheetData) {
   model::Workbook workbook;
   workbook.sheets.push_back(Sheet("Empty", {}));

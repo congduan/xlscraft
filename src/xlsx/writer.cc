@@ -71,18 +71,67 @@ struct Part {
   std::string data;
 };
 
-// XML 1.0 cannot carry most C0 control characters. Replace them with U+FFFD
-// so a hostile SST cannot produce a package no XML parser will read.
+// XML 1.0 only allows #x9 | #xA | #xD | [#x20-#x7E] plus valid Unicode
+// excluding surrogates and U+FFFE/U+FFFF. Replace every character a hostile
+// SST or sheet name could smuggle in (C0/C1 controls, DEL, non-characters)
+// with U+FFFD so the package stays parseable. Operates on validated UTF-8;
+// invalid bytes are replaced too.
 std::string XmlSafe(std::string_view text) {
+  auto append_replacement = [](std::string& out) {
+    out.append("\xEF\xBF\xBD");
+  };
   std::string out;
   out.reserve(text.size());
-  for (const char ch : text) {
-    const auto byte = static_cast<unsigned char>(ch);
-    if (byte < 0x20 && byte != '\t' && byte != '\n' && byte != '\r') {
-      out.append("\xEF\xBF\xBD");
-    } else {
-      out.push_back(ch);
+  size_t i = 0;
+  while (i < text.size()) {
+    const auto byte = static_cast<unsigned char>(text[i]);
+    if (byte < 0x80) {
+      if (byte < 0x20 && byte != '\t' && byte != '\n' && byte != '\r') {
+        append_replacement(out);
+      } else if (byte == 0x7F) {
+        append_replacement(out);
+      } else {
+        out.push_back(static_cast<char>(byte));
+      }
+      ++i;
+      continue;
     }
+    // Decode one UTF-8 sequence; malformed bytes become U+FFFD.
+    size_t len = 0;
+    uint32_t cp = 0;
+    if (byte >= 0xC2 && byte <= 0xDF) {
+      len = 2;
+      cp = byte & 0x1F;
+    } else if (byte >= 0xE0 && byte <= 0xEF) {
+      len = 3;
+      cp = byte & 0x0F;
+    } else if (byte >= 0xF0 && byte <= 0xF4) {
+      len = 4;
+      cp = byte & 0x07;
+    }
+    bool valid = len != 0 && i + len <= text.size();
+    for (size_t k = 1; valid && k < len; ++k) {
+      const auto cont = static_cast<unsigned char>(text[i + k]);
+      if ((cont & 0xC0) != 0x80) {
+        valid = false;
+      } else {
+        cp = (cp << 6) | (cont & 0x3F);
+      }
+    }
+    if (!valid) {
+      append_replacement(out);
+      ++i;
+      continue;
+    }
+    // Reject surrogates, C1 controls, and the non-characters
+    // U+FFFE/U+FFFF.
+    if ((cp >= 0xD800 && cp <= 0xDFFF) || (cp >= 0x80 && cp <= 0x9F) ||
+        cp == 0xFFFE || cp == 0xFFFF) {
+      append_replacement(out);
+    } else {
+      out.append(text.substr(i, len));
+    }
+    i += len;
   }
   return out;
 }
@@ -201,7 +250,7 @@ std::string WorkbookXml(const std::vector<const model::SheetEntry*>& sheets) {
   for (size_t i = 0; i < sheets.size(); ++i) {
     const model::SheetEntry& sheet = *sheets[i];
     pugi::xml_node node = entries.append_child("sheet");
-    Attr(node, "name", sheet.name);
+    Attr(node, "name", XmlSafe(sheet.name));
     Attr(node, "sheetId", std::to_string(i + 1));
     switch (sheet.visibility) {
       case model::SheetVisibility::kVisible:

@@ -61,10 +61,11 @@ to preserve or skip dialog sheets.
 
 ### XML control characters become U+FFFD
 
-XML 1.0 cannot represent most C0 control characters. A shared string that
-contains one (possible in a malformed or hand-crafted SST) is written with
-U+FFFD in that position instead of producing a package that no XML parser can
-read.
+XML 1.0 cannot represent C0/C1 control characters, DEL, surrogates, or the
+non-characters U+FFFE/U+FFFF. Any of these in a shared string or sheet name
+(possible in a malformed or hand-crafted BIFF stream) is written as U+FFFD in
+that position instead of producing a package no XML parser can read. Invalid
+UTF-8 bytes are replaced as well.
 
 **Plan:** permanent robustness rule; revisit only if a lossless side channel
 for such bytes is required.
