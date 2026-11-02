@@ -1,0 +1,180 @@
+# xlscraft design
+
+[MS-XLS] (BIFF8, Excel 97-2003) to .xlsx (ECMA-376 SpreadsheetML) converter.
+Same architecture as [doccraft](https://github.com/congduan/doccraft): four
+one-way layers with a format-neutral IR as the only hub. This document is the
+authoritative design record; AGENTS.md is the day-to-day manual.
+
+## 1. Goals
+
+1. High-fidelity conversion: cell values, formulas (compiled RPN → rewritten
+   formula), styles (fonts, fills, borders, number formats), merges, multiple
+   sheets, shared strings.
+2. Single binary, no runtime dependencies; C API for embedding; six-platform
+   (Linux/macOS/Windows/Android/iOS/WASM).
+3. Robustness first: no crash on hostile input; graceful degradation with
+   explicit warnings; reject what cannot be converted safely.
+4. Performance: record-stream parsing is O(n); target ≥ 5 MB/s aggregate on
+   real corpora, memory ~O(document).
+
+Non-goals: .xlsx → .xls (write-back), macros/VBA conversion (preserved as
+skipped), charts (deferred, recorded), legacy BIFF5 and earlier (deferred).
+
+## 2. Architecture
+
+```
+src/cfb/    layer1  [MS-CFB] container reader (inherited from doccraft, xlscraft ns)
+src/xls/    layer2  [MS-XLS] BIFF8 record-stream parser
+src/model/  layer3  Workbook/Sheet/Cell/Style IR
+src/xlsx/   layer4  SpreadsheetML writer (miniz + pugixml)
+src/cli/            convert / inspect
+src/api/            C API (buffer in/out)
+src/base/           binary/charset/utf8 (shared leaf)
+```
+
+Dependency rules are in AGENTS.md §1 and enforced by review. The IR is the only
+hub: `xls` produces it, `xlsx` consumes it, no layer skipping.
+
+## 2.1 Third-party dependencies
+
+- miniz 3.0.2 (zip container) — vendored via FetchContent, unmodified.
+- pugixml v1.14 (XML writing) — vendored via FetchContent, unmodified.
+- googletest v1.14 (tests only) — FetchContent, SYSTEM-isolated.
+
+## 3. [MS-XLS] parsing strategy (layer2)
+
+### 3.1 Record stream
+
+The Workbook stream is a flat sequence of records: `id:u16, cb:u16, data[cb]`.
+No FIB-style header — the first record must be BOF (0x0809, dt=0x0005 workbook
+globals). Parsing is a single pass with a substream state machine:
+
+```
+Workbook globals (BOF..EOF)
+  → per BOUNDSHEET: sheet substream (BOF..EOF)
+  → (deferred) chart/macro substreams
+```
+
+Records inside a substream other than the expected set are skipped with a
+counter warning; unknown record ids do not fail the conversion (forward
+compatibility, matching Excel's own behaviour).
+
+### 3.2 Subsystems (build order = milestone order)
+
+| Subsystem | Key records | Notes |
+|---|---|---|
+| BOF/EOF substream walk | 0x0809, 0x000A | establishes parse frame |
+| Bound sheets | 0x0085 | sheet name (SST-encoded), type, visibility |
+| SST / continue strings | 0x00FC + Continue 0x003C | 8/16-bit flag can flip per continue segment; grbit bit 3 = fExtSt (rich), bit 2 = fHighByte |
+| Cell records | LABELSST 0x00FD, NUMBER 0x0203, RK 0x027E, MULRK 0x00BD, BLANK/MULBLANK, BOOLERR 0x0205, FORMULA 0x0006 | 16-bit row / 16-bit col in BIFF8 (no BIFF8X arbitrary col for MULRK) |
+| RK decode | — | 30-bit value; bit0 = ÷100, bit1 = integer; RK → double is lossless by spec |
+| Formulas | 0x0006 + RPN ptg stream | parsed to AST in model; shared formulas 0x04BC; array 0x0221 |
+| Styles | XF 0x00E0, FONT 0x0031, FORMAT 0x041E, PALETTE 0x0052, fills/borders via XF subfields | mapping to SpreadsheetML numFmt/fill/border ids |
+| Merged cells | MERGEDCELLS 0x00E5 | range list |
+| Column/row geometry | COLINFO 0x007D, ROW 0x0208 | width in 1/256 char units → model uses char-width; row height in twips |
+| Page setup | 0x00A1/0x015F/... | deferred to M4 |
+| Encryption | FILEPASS 0x002F | BIFF8 RC4 CryptoAPI; XOR (BIFF5-style) rejected with explicit message. M6. |
+
+### 3.3 Reading discipline
+
+- All reads through `base::U16/U32` on `Bytes` spans; no copies.
+- Every record access bounds-checked against `cb`; a record that declares more
+  data than the stream holds is a corruption error (with stream offset).
+- The parser never trusts stored string lengths: they must fit inside the
+  remaining record + continue chain, else corruption.
+
+## 4. IR (layer3)
+
+```cpp
+struct Workbook { std::vector<Sheet> sheets; Codepage codepage; ... };
+struct Sheet   { std::string name; std::vector<Row> rows; SheetProps props; };
+struct Row     { uint32_t index; std::vector<Cell> cells; double height_pt; };
+struct Cell    { uint32_t row, col; CellValue value; StyleRef style; };
+struct CellValue { std::variant<Blank, Number, Text, Bool, Error, Formula> };
+struct Style   { Font font; Fill fill; Border border; NumFmt fmt; Align align; };
+```
+
+Styles are interned (XF index → canonicalized Style) so the writer can emit a
+styles.xml with deduplicated entries, matching Excel's own dedup behaviour.
+
+## 5. Writing (layer4)
+
+Output parts: `[Content_Types].xml`, `_rels/.rels`, `xl/workbook.xml`,
+`xl/_rels/workbook.xml.rels`, `xl/styles.xml`, `xl/sharedStrings.xml`,
+`xl/worksheets/sheetN.xml`. All XML written through pugixml; zip via miniz with
+fixed timestamps for reproducible bytes (the doccraft golden-gate lesson).
+
+Row/cell ordering: ascending, gap-free row elements; cells ascending by column
+with explicit `r` references.
+
+## 6. Feature checklist
+
+Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
+
+### 6.1 Container (layer1)
+- ✅ CFB read (FAT/MiniFAT/DIFAT, directory) — inherited, tested in doccraft M1
+- ✅ Workbook stream extraction
+- ✅ encrypted FILEPASS detection
+
+### 6.2 Workbook structure
+- ☐ BOF/EOF substream walk
+- ☐ BOUNDSHEET sheet table (name/type/visibility)
+- ☐ SST shared strings with continue chains
+- ☐ code page (CODEPAGE 0x0042) → charset decode
+
+### 6.3 Cells
+- ☐ LABELSST / NUMBER / RK / MULRK / BOOLERR / BLANK / LABEL
+- ☐ row/col bounds validation (max 65536 × 256 for BIFF8)
+- ☐ merged cells
+- ☐ FORMULA + RPN (M3)
+- ☐ shared/array formulas (M3)
+
+### 6.4 Styles
+- ☐ XF → font/fill/border/numfmt mapping
+- ☐ FORMAT number format strings
+- ☐ builtin + palette colours
+- ☐ column widths / row heights
+
+### 6.5 Robustness
+- ☐ deterministic fuzz (record mutation)
+- ☐ 65536-opcode dispatch probe
+- ☐ corruption messages carry stream offset
+
+### 6.6 Encryption
+- ☐ BIFF8 RC4 CryptoAPI (--password)
+- ☐ XOR explicit rejection message
+
+### 6.7 Embedding & platforms
+- ☐ C API (buffer in/out)
+- ☐ library-only build (WASM/mobile)
+- ☐ three-platform CI (linux-gcc / macos-clang / windows-msvc)
+
+### 6.8 Real-world corpus gate
+- ☐ POI HSSF test data smoke
+- ☐ GOVDOCS1 xls.zip smoke
+- ☐ text-consistency gate (xlsx → csv vs xls → csv via LibreOffice)
+
+## 7. Milestones
+
+| M | Scope | Exit criteria |
+|---|---|---|
+| M0 | repo skeleton, base/cfb port, CI | ctest green on 3 platforms |
+| M1 | BOF/BOUNDSHEET/SST/codepage + LABELSST text | xlsx with text opens in LibreOffice |
+| M2 | number cells (RK/MULRK/NUMBER), styles skeleton | numbers + basic styles |
+| M3 | formulas (RPN → xlsx formula), shared formulas | formula parity on corpus |
+| M4 | full styles (fills/borders/numfmt/geometry), merges | visual compare vs LibreOffice |
+| M5 | robustness (fuzz, corruption gates), record coverage ledger | fuzz corpus green |
+| M6 | encryption (RC4 CryptoAPI) | password round-trip |
+| M7 | C API, library build, release engineering | v0.9.0 tag + release archives |
+
+## 8. Quality gates (same as doccraft)
+
+- ctest fully green before commit; ASan build runs the suite.
+- Golden gate: converted xlsx part-by-part SHA-256 stable for baseline corpus
+  (fixed zip timestamps; see doccraft lesson — whole-file sha is noisy, part
+  sha is deterministic).
+- Corpus gate: real-world .xls from POI/GOVDOCS1 — success rate floor, zero
+  crashes, triaged rejections.
+- Text-consistency: converted output re-read by LibreOffice must agree with
+  source text baselines.
+- Performance baseline recorded per size tier; CI flags >30% regression.
