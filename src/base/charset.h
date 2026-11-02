@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "base/binary.h"
 
@@ -32,6 +33,11 @@ inline constexpr uint32_t kDefaultCodepage = 1252;
 
 // Maps a Windows LID (FibBase.lid, [MS-DOC] §2.5.1) to its ANSI code page.
 uint32_t CodepageForLid(uint16_t lid);
+
+// Canonical name of a code page as stored in a document ("windows-1252",
+// "utf-16le", ...), or an empty view when this build has no name for it. The
+// name is descriptive: a non-empty result does not imply `SupportsCodepage`.
+std::string_view CodepageName(uint32_t codepage);
 
 // True when this build can decode `codepage`: always for 1252 (the built-in
 // table), and for the other ANSI pages only when the platform decoder of this

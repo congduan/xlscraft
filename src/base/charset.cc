@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "base/utf8.h"
 
@@ -325,6 +326,49 @@ uint32_t CodepageForLid(uint16_t lid) {
       return 874;
     default:
       return kDefaultCodepage;
+  }
+}
+
+std::string_view CodepageName(uint32_t codepage) {
+  switch (codepage) {
+    case 874:
+      return "windows-874";
+    case 932:
+      return "windows-932";
+    case 936:
+      return "windows-936";
+    case 949:
+      return "windows-949";
+    case 950:
+      return "windows-950";
+    case 1200:
+      return "utf-16le";
+    case 1201:
+      return "utf-16be";
+    case 1250:
+      return "windows-1250";
+    case 1251:
+      return "windows-1251";
+    case 1252:
+      return "windows-1252";
+    case 1253:
+      return "windows-1253";
+    case 1254:
+      return "windows-1254";
+    case 1255:
+      return "windows-1255";
+    case 1256:
+      return "windows-1256";
+    case 1257:
+      return "windows-1257";
+    case 1258:
+      return "windows-1258";
+    case 10000:
+      return "macintosh";
+    case 65001:
+      return "utf-8";
+    default:
+      return {};
   }
 }
 
