@@ -1,2 +1,0 @@
-/usr/bin/ar qc libdoccraft_base.a CMakeFiles/doccraft_base.dir/charset.cc.o
-/usr/bin/ranlib libdoccraft_base.a
