@@ -15,10 +15,35 @@ Every implemented record has a `kRecXxx` constant in
 | CodePage | 0x0042 | §2.4.52 | ✅ | `ParsesCodepageAndSheetIndex`, `UnicodeCodepageDecodesUtf16SheetName` |
 | BoundSheet8 | 0x0085 | §2.4.28 | ✅ | `ParsesCodepageAndSheetIndex`, `SheetTypeDecodesFromGrbitHighByte`, `CompressedNameIsLatin1RegardlessOfCodepage` |
 | EOF — terminates globals | 0x000A | §2.4.103 | ✅ | `ParsesCodepageAndSheetIndex`, `MissingEofIsError` |
-| EOF — sheet substream boundaries | 0x000A | §2.4.103 | ☐ | sheet slicing follows from `SheetEntry::boundsheet_pos` |
-| SST | 0x00FC | §2.4.265 | ☐ | `model::Workbook::sst` reserved, left empty |
-| Continue | 0x003C | §2.4.58 | ☐ | required by the SST batch |
-| LabelSst | 0x00FD | §2.4.149 | ☐ | cell batch |
+
+## Shared strings (M1 batch 2)
+
+| Record | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| SST — `cstTotal` / `cstUnique` | 0x00FC | §2.4.265 | ✅ | `M1SstTest.ParsesCompressedStringsAndCounts` (3 references, 2 uniques) |
+| XLUnicodeRichExtendedString — compressed (`fHighByte` 0) | — | §2.5.293 | ✅ | `ParsesCompressedStringsAndCounts`, `CompressedStringIsLatin1` |
+| XLUnicodeRichExtendedString — UTF-16 (`fHighByte` 1) | — | §2.5.293 | ✅ | `ParsesUtf16Strings`, `SurrogatePairMayStraddleContinuation` |
+| `fRichSt` / `fExtSt` fields skipped | — | §2.5.293 | ✅ | `RichStringRunsAreSkipped`, `PhoneticExtRstIsSkipped`, `RichAndPhoneticFieldsTogetherAreSkipped` |
+| Continue — SST string continuation | 0x003C | §2.4.58 | ✅ | `CompressedStringContinuesAsUtf16`, `Utf16StringContinuesAsCompressed`, `EncodingFlipsAtEveryContinuation` |
+| Continue — boundary at a string start | 0x003C | §2.4.58 | ✅ | `NextStringMayStartAtContinuationBoundary` |
+| Continue — chain consumed as part of globals | 0x003C | §2.4.58 | ✅ | `M1SheetTest.SstContinuesArePartOfTheGlobalsChain` |
+
+## Worksheet substreams (M1 batch 2)
+
+| Record | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| BOF — worksheet substream | 0x0809 | §2.4.21 | ✅ | `M1SheetTest.WalksWorksheetAndDecodesLabelSst`, `SheetBofMustBeAWorksheet`, `SheetBofWrongVersionIsError` |
+| EOF — sheet substream boundary | 0x000A | §2.4.103 | ✅ | `WalksWorksheetAndDecodesLabelSst`, `MissingSheetEofIsError` |
+| LabelSst | 0x00FD | §2.4.149 | ✅ | `WalksWorksheetAndDecodesLabelSst`, `WalksEveryWorksheetSubstream` |
+| Nested BOF..EOF substreams skipped | 0x0809 | §2.1.7 | ✅ | `NestedSubstreamsAreSkipped` (embedded charts) |
+| BoundSheet8 `lbPlyPos` addressing | 0x0085 | §2.4.28 | ✅ | `WalksEveryWorksheetSubstream`, `SheetOffsetPastEndIsError`, `SheetOffsetNotAtBofIsError` |
+
+## xlsx output (M1 batch 2)
+
+The writer is asserted at XML-fragment level, not just "conversion succeeded"
+(`tests/m1_xlsx_test.cc`): `[Content_Types].xml`, `_rels/.rels`,
+`xl/workbook.xml`, `xl/_rels/workbook.xml.rels`, `xl/worksheets/sheetN.xml`
+and `xl/sharedStrings.xml`.
 
 ## Robustness cases
 
@@ -33,3 +58,17 @@ Every implemented record has a `kRecXxx` constant in
 | Reserved hsState (3) rejected | `M1GlobalsTest.ReservedHsStateIsError` |
 | Unknown sheet type rejected | `M1GlobalsTest.UnknownSheetTypeIsError` |
 | BOF too short / wrong vers / wrong dt | `M1GlobalsTest.BofTooShortIsError`, `BofWrongVersionIsError`, `BofWrongSubstreamIsError` |
+| SST record shorter than its 8-byte header | `M1SstTest.ShortRecordIsError` |
+| SST string declares more characters than the chain holds | `M1SstTest.TruncatedStringIsError` |
+| SST non-variable fields split across Continue | `M1SstTest.HeaderSplitAcrossContinuationIsError` |
+| Empty Continue while characters are pending | `M1SstTest.EmptyContinuationIsError` |
+| UTF-16 string split at an odd byte | `M1SstTest.Utf16SplitAtOddByteIsError` |
+| Negative `cbExtRst` | `M1SstTest.NegativeExtRstSizeIsError` |
+| Unpaired surrogate | `M1SstTest.UnpairedSurrogateBecomesReplacementCharacter` |
+| Sheet `lbPlyPos` past end / not at BOF / wrong `dt` | `M1SheetTest.SheetOffsetPastEndIsError`, `SheetOffsetNotAtBofIsError`, `SheetBofMustBeAWorksheet` |
+| Sheet substream without EOF | `M1SheetTest.MissingSheetEofIsError` |
+| LabelSst record too short | `M1SheetTest.LabelSstTooShortIsError` |
+| LabelSst column outside A..IV | `M1SheetTest.ColumnOutsideGridIsError` |
+| LabelSst index outside the SST | `M1SheetTest.SharedStringIndexOutOfRangeIsError` |
+| Cell references an unknown shared string (writer) | `M1XlsxTest.RejectsCellWithUnknownSharedString` |
+| Workbook with no worksheet (writer) | `M1XlsxTest.RejectsWorkbookWithoutWorksheet` |

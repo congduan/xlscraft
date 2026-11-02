@@ -117,14 +117,18 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ encrypted FILEPASS detection
 
 ### 6.2 Workbook structure
-- ◐ BOF/EOF substream walk (globals only; sheet substreams pending)
+- ✅ BOF/EOF substream walk (globals + worksheet substreams; nested
+  BOF..EOF substreams skipped)
 - ✅ BOUNDSHEET sheet table (name/type/visibility)
-- ☐ SST shared strings with continue chains
+- ✅ SST shared strings with continue chains (rich runs and phonetic data
+  skipped, docs/KNOWN-SIMPLIFICATIONS.md)
 - ✅ code page (CODEPAGE 0x0042) → charset decode (globals + sheet names)
 
 ### 6.3 Cells
-- ☐ LABELSST / NUMBER / RK / MULRK / BOOLERR / BLANK / LABEL
-- ☐ row/col bounds validation (max 65536 × 256 for BIFF8)
+- ◐ LABELSST → shared-string cell; NUMBER / RK / MULRK / BOOLERR / BLANK /
+  LABEL pending M2
+- ◐ row/col bounds validation (LABELSST column checked against the BIFF8
+  A..IV grid; other cell records pending)
 - ☐ merged cells
 - ☐ FORMULA + RPN (M3)
 - ☐ shared/array formulas (M3)
