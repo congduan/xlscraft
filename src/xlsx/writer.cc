@@ -30,6 +30,8 @@
 #include "miniz.h"
 #include "pugixml.hpp"
 
+#include "model/number_format.h"
+
 namespace xlscraft::xlsx {
 namespace {
 
@@ -52,6 +54,9 @@ constexpr std::string_view kWorksheetRel =
 constexpr std::string_view kSharedStringsRel =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
     "sharedStrings";
+constexpr std::string_view kStylesRel =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+    "styles";
 
 constexpr std::string_view kWorkbookContentType =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+"
@@ -61,6 +66,8 @@ constexpr std::string_view kWorksheetContentType =
 constexpr std::string_view kSharedStringsContentType =
     "application/vnd.openxmlformats-officedocument.spreadsheetml."
     "sharedStrings+xml";
+constexpr std::string_view kStylesContentType =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
 constexpr std::string_view kRelationshipsContentType =
     "application/vnd.openxmlformats-package.relationships+xml";
 
@@ -287,7 +294,182 @@ std::vector<const model::SheetEntry*> WritableSheets(
   return sheets;
 }
 
-std::string ContentTypesXml(size_t sheet_count) {
+// A styles part is needed as soon as any style record was collected. A
+// workbook with no style data keeps the M1/M2 batch1 package shape: no
+// styles.xml, no relationships and no `s` attributes.
+bool HasStyles(const model::Workbook& workbook) {
+  return !workbook.styles.xfs.empty() || !workbook.styles.fonts.empty() ||
+         !workbook.styles.number_formats.empty();
+}
+
+// Rejects style references that cannot be expressed in the output tables.
+// The parser applies the same rules to a binary stream; repeating them here
+// covers workbooks assembled directly as the IR.
+std::expected<void, Error> ValidateStyles(const model::Workbook& workbook) {
+  const model::Styles& styles = workbook.styles;
+  for (const model::Xf& xf : styles.xfs) {
+    if (styles.fonts.empty() ? xf.font_index != 0
+                             : xf.font_index >= styles.fonts.size()) {
+      return std::unexpected(Error{"XF font index is out of range"});
+    }
+  }
+  if (!styles.xfs.empty()) {
+    for (const model::SheetEntry& sheet : workbook.sheets) {
+      for (const model::Cell& cell : sheet.cells) {
+        if (cell.xf_index >= styles.xfs.size()) {
+          return std::unexpected(Error{"cell XF index is out of range"});
+        }
+      }
+    }
+  }
+  return {};
+}
+
+// dyHeight is in twips ([MS-XLS] §2.4.146); SpreadsheetML <sz> is points.
+std::string FormatPoints(uint16_t twips) {
+  return std::format("{}", static_cast<double>(twips) / 20.0);
+}
+
+void AppendFont(pugi::xml_node fonts, const model::Font& font) {
+  pugi::xml_node node = fonts.append_child("font");
+  if (font.weight >= 700) {
+    node.append_child("b");
+  }
+  if (font.italic) {
+    node.append_child("i");
+  }
+  if (font.strikeout) {
+    node.append_child("strike");
+  }
+  if (font.underline != 0) {
+    pugi::xml_node underline = node.append_child("u");
+    if (font.underline == 0x02 || font.underline == 0x22) {
+      Attr(underline, "val", "double");
+    }
+  }
+  if (font.height_twips != 0) {
+    pugi::xml_node size = node.append_child("sz");
+    Attr(size, "val", FormatPoints(font.height_twips));
+  }
+  if (!font.name.empty()) {
+    pugi::xml_node name = node.append_child("name");
+    Attr(name, "val", XmlSafe(font.name));
+  }
+}
+
+void AppendCellXf(pugi::xml_node cell_xfs, uint16_t num_fmt_id,
+                  uint16_t font_id) {
+  pugi::xml_node xf = cell_xfs.append_child("xf");
+  Attr(xf, "numFmtId", std::to_string(num_fmt_id));
+  Attr(xf, "fontId", std::to_string(font_id));
+  Attr(xf, "fillId", "0");
+  Attr(xf, "borderId", "0");
+  Attr(xf, "xfId", "0");
+  if (num_fmt_id != 0) {
+    Attr(xf, "applyNumberFormat", "1");
+  }
+  if (font_id != 0) {
+    Attr(xf, "applyFont", "1");
+  }
+}
+
+// xl/styles.xml carries only what M2 batch2 maps: custom number formats,
+// fonts and the XF table. Fills, borders, alignment and the palette are M4.
+std::string StylesXml(const model::Workbook& workbook) {
+  pugi::xml_document document;
+  pugi::xml_node root = document.append_child("styleSheet");
+  Attr(root, "xmlns", kSpreadsheetmlNamespace);
+
+  // A built-in identifier needs no <numFmt> entry: the consumer resolves it
+  // from ECMA-376 §18.8.30. Everything else — custom ids and the
+  // locale-dependent ids 5-8/41-44 — must carry its format code.
+  std::vector<const model::NumberFormat*> custom;
+  for (const model::NumberFormat& format : workbook.styles.number_formats) {
+    const bool builtin = format.id < model::kFirstCustomNumberFormatId &&
+                         !model::BuiltinNumberFormatCode(format.id).empty();
+    if (builtin) {
+      continue;
+    }
+    const bool duplicate =
+        std::any_of(custom.begin(), custom.end(),
+                    [&format](const model::NumberFormat* seen) {
+                      return seen->id == format.id;
+                    });
+    if (!duplicate) {
+      custom.push_back(&format);
+    }
+  }
+  if (!custom.empty()) {
+    pugi::xml_node formats = root.append_child("numFmts");
+    Attr(formats, "count", std::to_string(custom.size()));
+    for (const model::NumberFormat* format : custom) {
+      pugi::xml_node node = formats.append_child("numFmt");
+      Attr(node, "numFmtId", std::to_string(format->id));
+      Attr(node, "formatCode", XmlSafe(format->code));
+    }
+  }
+
+  // fontId 0 must exist even when the stream carried no FONT record.
+  pugi::xml_node fonts = root.append_child("fonts");
+  const std::vector<model::Font>& font_list = workbook.styles.fonts;
+  Attr(fonts, "count", std::to_string(std::max<size_t>(font_list.size(), 1)));
+  if (font_list.empty()) {
+    model::Font fallback;
+    fallback.height_twips = 200;  // 10 pt, Excel's pre-2007 default
+    fallback.name = "Arial";
+    AppendFont(fonts, fallback);
+  } else {
+    for (const model::Font& font : font_list) {
+      AppendFont(fonts, font);
+    }
+  }
+
+  pugi::xml_node fills = root.append_child("fills");
+  Attr(fills, "count", "1");
+  pugi::xml_node fill = fills.append_child("fill");
+  pugi::xml_node pattern = fill.append_child("patternFill");
+  Attr(pattern, "patternType", "none");
+
+  pugi::xml_node borders = root.append_child("borders");
+  Attr(borders, "count", "1");
+  pugi::xml_node border = borders.append_child("border");
+  border.append_child("left");
+  border.append_child("right");
+  border.append_child("top");
+  border.append_child("bottom");
+  border.append_child("diagonal");
+
+  pugi::xml_node style_xfs = root.append_child("cellStyleXfs");
+  Attr(style_xfs, "count", "1");
+  pugi::xml_node style_xf = style_xfs.append_child("xf");
+  Attr(style_xf, "numFmtId", "0");
+  Attr(style_xf, "fontId", "0");
+  Attr(style_xf, "fillId", "0");
+  Attr(style_xf, "borderId", "0");
+
+  // One cellXf per XF record, in record order, so the BIFF8 ixfe is also the
+  // SpreadsheetML `s` index. cellXfs must hold at least one entry.
+  pugi::xml_node cell_xfs = root.append_child("cellXfs");
+  const std::vector<model::Xf>& xf_list = workbook.styles.xfs;
+  Attr(cell_xfs, "count", std::to_string(std::max<size_t>(xf_list.size(), 1)));
+  if (xf_list.empty()) {
+    AppendCellXf(cell_xfs, 0, 0);
+  } else {
+    for (const model::Xf& xf : xf_list) {
+      AppendCellXf(cell_xfs, xf.format_index, xf.font_index);
+    }
+  }
+
+  pugi::xml_node cell_styles = root.append_child("cellStyles");
+  Attr(cell_styles, "count", "1");
+  pugi::xml_node style = cell_styles.append_child("cellStyle");
+  Attr(style, "name", "Normal");
+  Attr(style, "xfId", "0");
+  Attr(style, "builtinId", "0");
+  return Serialize(document);
+}
+
+std::string ContentTypesXml(size_t sheet_count, bool has_styles) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("Types");
   Attr(root, "xmlns", kContentTypesNamespace);
@@ -303,6 +485,12 @@ std::string ContentTypesXml(size_t sheet_count) {
   pugi::xml_node workbook = root.append_child("Override");
   Attr(workbook, "PartName", "/xl/workbook.xml");
   Attr(workbook, "ContentType", kWorkbookContentType);
+
+  if (has_styles) {
+    pugi::xml_node styles = root.append_child("Override");
+    Attr(styles, "PartName", "/xl/styles.xml");
+    Attr(styles, "ContentType", kStylesContentType);
+  }
 
   for (size_t i = 1; i <= sheet_count; ++i) {
     pugi::xml_node sheet = root.append_child("Override");
@@ -354,7 +542,7 @@ std::string WorkbookXml(const std::vector<const model::SheetEntry*>& sheets) {
   return Serialize(document);
 }
 
-std::string WorkbookRelsXml(size_t sheet_count) {
+std::string WorkbookRelsXml(size_t sheet_count, bool has_styles) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("Relationships");
   Attr(root, "xmlns", kRelationshipsNamespace);
@@ -368,6 +556,12 @@ std::string WorkbookRelsXml(size_t sheet_count) {
   Attr(strings, "Id", "rId" + std::to_string(sheet_count + 1));
   Attr(strings, "Type", kSharedStringsRel);
   Attr(strings, "Target", "sharedStrings.xml");
+  if (has_styles) {
+    pugi::xml_node styles = root.append_child("Relationship");
+    Attr(styles, "Id", "rId" + std::to_string(sheet_count + 2));
+    Attr(styles, "Type", kStylesRel);
+    Attr(styles, "Target", "styles.xml");
+  }
   return Serialize(document);
 }
 
@@ -411,6 +605,10 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
   pugi::xml_node root = document.append_child("worksheet");
   Attr(root, "xmlns", kSpreadsheetmlNamespace);
   pugi::xml_node data = root.append_child("sheetData");
+  // When a styles part exists the cellXfs table is exactly the XF collection,
+  // so the raw ixfe is the `s` index. Cells keep no `s` attribute when the
+  // workbook has no styles at all.
+  const bool has_xfs = !workbook.styles.xfs.empty();
   pugi::xml_node row;
   uint32_t current_row = 0;
   bool has_row = false;
@@ -437,6 +635,9 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     }
     pugi::xml_node node = row.append_child("c");
     Attr(node, "r", CellReference(cell));
+    if (has_xfs) {
+      Attr(node, "s", std::to_string(cell.xf_index));
+    }
     if ((*rendered)->type != nullptr) {
       Attr(node, "t", (*rendered)->type);
     }
@@ -489,13 +690,19 @@ std::expected<std::vector<uint8_t>, Error> Write(
   if (sheets.empty()) {
     return std::unexpected(Error{"workbook has no worksheet to write"});
   }
+  auto validated = ValidateStyles(workbook);
+  if (!validated) {
+    return std::unexpected(std::move(validated.error()));
+  }
+  const bool has_styles = HasStyles(workbook);
 
   std::vector<Part> parts;
-  parts.push_back({"[Content_Types].xml", ContentTypesXml(sheets.size())});
+  parts.push_back(
+      {"[Content_Types].xml", ContentTypesXml(sheets.size(), has_styles)});
   parts.push_back({"_rels/.rels", RootRelsXml()});
   parts.push_back({"xl/workbook.xml", WorkbookXml(sheets)});
-  parts.push_back(
-      {"xl/_rels/workbook.xml.rels", WorkbookRelsXml(sheets.size())});
+  parts.push_back({"xl/_rels/workbook.xml.rels",
+                   WorkbookRelsXml(sheets.size(), has_styles)});
   for (size_t i = 0; i < sheets.size(); ++i) {
     auto xml = WorksheetXml(workbook, *sheets[i]);
     if (!xml) {
@@ -503,6 +710,9 @@ std::expected<std::vector<uint8_t>, Error> Write(
     }
     parts.push_back({"xl/worksheets/sheet" + std::to_string(i + 1) + ".xml",
                      std::move(*xml)});
+  }
+  if (has_styles) {
+    parts.push_back({"xl/styles.xml", StylesXml(workbook)});
   }
   parts.push_back({"xl/sharedStrings.xml", SharedStringsXml(workbook)});
   return PackParts(parts);
