@@ -56,6 +56,51 @@ constexpr size_t kBofFieldSize = 4;  // vers (2) + dt (2)
 constexpr uint16_t kBofVersBiff8 = 0x0600;
 constexpr uint16_t kBofDtGlobals = 0x0005;
 
+// XF ([MS-XLS] §2.4.173): ifnt (2), ifmt (2), then the flag word. The
+// alignment/border/fill body that follows is M4 scope.
+constexpr size_t kXfFixedSize = 6;
+constexpr size_t kXfFontOffset = 0;
+constexpr size_t kXfFormatOffset = 2;
+constexpr size_t kXfFlagsOffset = 4;
+constexpr uint16_t kXfLockedFlag = 0x0001;
+constexpr uint16_t kXfHiddenFlag = 0x0002;
+constexpr uint16_t kXfStyleFlag = 0x0004;
+constexpr uint16_t kXfParentMask = 0xFFF0;
+constexpr uint16_t kXfParentShift = 4;
+
+// FORMAT ([MS-XLS] §2.4.166): ifmt (2), then stFormat as an XLUnicodeString
+// (cch u16, flags u8, characters).
+constexpr size_t kFormatIdOffset = 0;
+constexpr size_t kFormatCchOffset = 2;
+constexpr size_t kFormatFlagsOffset = 4;
+constexpr size_t kFormatCharsOffset = 5;
+constexpr uint8_t kStringHighByteFlag = 0x01;
+
+// FONT ([MS-XLS] §2.4.146): dyHeight through unused3, then fontName as a
+// ShortXLUnicodeString (cch u8, flags u8, characters).
+constexpr size_t kFontHeightOffset = 0;
+constexpr size_t kFontFlagsOffset = 2;
+constexpr size_t kFontColorOffset = 4;
+constexpr size_t kFontWeightOffset = 6;
+constexpr size_t kFontScriptOffset = 8;
+constexpr size_t kFontUnderlineOffset = 10;
+constexpr size_t kFontFamilyOffset = 11;
+constexpr size_t kFontCharsetOffset = 12;
+constexpr size_t kFontNameOffset = 14;       // cch
+constexpr size_t kFontNameCharsOffset = 16;  // first character
+constexpr uint16_t kFontItalicFlag = 0x0002;
+constexpr uint16_t kFontStrikeOutFlag = 0x0008;
+constexpr uint16_t kFontOutlineFlag = 0x0010;
+constexpr uint16_t kFontShadowFlag = 0x0020;
+constexpr uint16_t kFontCondenseFlag = 0x0040;
+constexpr uint16_t kFontExtendFlag = 0x0080;
+
+// XLUnicodeString ([MS-XLS] §2.5.293): fHighByte selects one or two bytes
+// per character.
+size_t StringCharBytes(uint16_t cch, bool high_byte) {
+  return high_byte ? static_cast<size_t>(cch) * 2 : static_cast<size_t>(cch);
+}
+
 std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec) {
   const Bytes data = rec.data;
   if (data.size() < kBoundSheetHeaderSize) {
@@ -105,6 +150,78 @@ std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec) {
   entry.name =
       high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
   return entry;
+}
+
+// XF ([MS-XLS] §2.4.173): a cell's ixfe indexes the collection of XF
+// records in the order they appear in the globals substream.
+std::expected<model::Xf, Error> ParseXf(const Record& rec) {
+  const Bytes data = rec.data;
+  if (data.size() < kXfFixedSize) {
+    return std::unexpected(Error{"XF record too short"});
+  }
+  model::Xf xf;
+  xf.font_index = base::U16(data, kXfFontOffset);
+  xf.format_index = base::U16(data, kXfFormatOffset);
+  const uint16_t flags = base::U16(data, kXfFlagsOffset);
+  xf.locked = (flags & kXfLockedFlag) != 0;
+  xf.hidden = (flags & kXfHiddenFlag) != 0;
+  xf.is_style = (flags & kXfStyleFlag) != 0;
+  xf.parent = static_cast<uint16_t>((flags & kXfParentMask) >> kXfParentShift);
+  return xf;
+}
+
+// FORMAT ([MS-XLS] §2.4.166): ifmt plus the custom format string.
+std::expected<model::NumberFormat, Error> ParseFormat(const Record& rec) {
+  const Bytes data = rec.data;
+  if (data.size() < kFormatCharsOffset) {
+    return std::unexpected(Error{"FORMAT record too short"});
+  }
+  const uint16_t cch = base::U16(data, kFormatCchOffset);
+  const bool high_byte = (data[kFormatFlagsOffset] & kStringHighByteFlag) != 0;
+  const size_t char_bytes = StringCharBytes(cch, high_byte);
+  if (data.size() - kFormatCharsOffset < char_bytes) {
+    return std::unexpected(Error{"FORMAT string out of bounds"});
+  }
+  model::NumberFormat format;
+  format.id = base::U16(data, kFormatIdOffset);
+  const Bytes chars = data.subspan(kFormatCharsOffset, char_bytes);
+  format.code =
+      high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
+  return format;
+}
+
+// FONT ([MS-XLS] §2.4.146). The spec requires a UTF-16 font name, but the
+// compressed form is accepted as well.
+std::expected<model::Font, Error> ParseFont(const Record& rec) {
+  const Bytes data = rec.data;
+  if (data.size() < kFontNameCharsOffset) {
+    return std::unexpected(Error{"FONT record too short"});
+  }
+  const uint16_t cch = data[kFontNameOffset];
+  const bool high_byte = (data[kFontNameOffset + 1] & kStringHighByteFlag) != 0;
+  const size_t char_bytes = StringCharBytes(cch, high_byte);
+  if (data.size() - kFontNameCharsOffset < char_bytes) {
+    return std::unexpected(Error{"FONT name out of bounds"});
+  }
+  model::Font font;
+  font.height_twips = base::U16(data, kFontHeightOffset);
+  const uint16_t flags = base::U16(data, kFontFlagsOffset);
+  font.italic = (flags & kFontItalicFlag) != 0;
+  font.strikeout = (flags & kFontStrikeOutFlag) != 0;
+  font.outline = (flags & kFontOutlineFlag) != 0;
+  font.shadow = (flags & kFontShadowFlag) != 0;
+  font.condense = (flags & kFontCondenseFlag) != 0;
+  font.extend = (flags & kFontExtendFlag) != 0;
+  font.color_index = base::U16(data, kFontColorOffset);
+  font.weight = base::U16(data, kFontWeightOffset);
+  font.script = base::U16(data, kFontScriptOffset);
+  font.underline = data[kFontUnderlineOffset];
+  font.family = data[kFontFamilyOffset];
+  font.charset = data[kFontCharsetOffset];
+  const Bytes name = data.subspan(kFontNameCharsOffset, char_bytes);
+  font.name =
+      high_byte ? detail::Utf16BytesToUtf8(name) : detail::Latin1ToUtf8(name);
+  return font;
 }
 
 // Consumes the SST and the Continue records that follow it. The SST payload is
@@ -217,10 +334,45 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
         }
         break;
       }
+      case kRecFont: {
+        auto font = ParseFont(rec);
+        if (!font) {
+          return std::unexpected(std::move(font.error()));
+        }
+        workbook.styles.fonts.push_back(std::move(*font));
+        break;
+      }
+      case kRecFormat: {
+        auto format = ParseFormat(rec);
+        if (!format) {
+          return std::unexpected(std::move(format.error()));
+        }
+        workbook.styles.number_formats.push_back(std::move(*format));
+        break;
+      }
+      case kRecXf: {
+        auto xf = ParseXf(rec);
+        if (!xf) {
+          return std::unexpected(std::move(xf.error()));
+        }
+        workbook.styles.xfs.push_back(*xf);
+        break;
+      }
       default:
         // Unknown records are skipped: RecordStream already consumed exactly
         // `rec.size` payload bytes.
         break;
+    }
+  }
+  // XF.ifnt indexes the FONT records collected above; a dangling reference
+  // cannot be expressed in SpreadsheetML, so it is corruption at parse time.
+  // With no FONT record at all, only the implicit default (0) is valid.
+  for (const model::Xf& xf : workbook.styles.xfs) {
+    const bool dangling = workbook.styles.fonts.empty()
+                              ? xf.font_index != 0
+                              : xf.font_index >= workbook.styles.fonts.size();
+    if (dangling) {
+      return std::unexpected(Error{"XF font index is out of range"});
     }
   }
   return workbook;
@@ -244,6 +396,13 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
       if (text != nullptr && text->sst_index >= workbook->sst.size()) {
         return std::unexpected(
             Error{"LABELSST shared-string index is out of range"});
+      }
+      // ixfe indexes the XF collection. When the stream carries no XF record
+      // at all (synthetic or degenerate input) every cell uses the implicit
+      // default format, so there is nothing to validate.
+      if (!workbook->styles.xfs.empty() &&
+          cell.xf_index >= workbook->styles.xfs.size()) {
+        return std::unexpected(Error{"cell XF index is out of range"});
       }
     }
     sheet.cells = std::move(*cells);

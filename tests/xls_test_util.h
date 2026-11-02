@@ -202,6 +202,69 @@ inline Bytes ErrorCell(uint16_t row, uint16_t col, uint16_t xf, uint8_t code) {
   return payload;
 }
 
+// XF ([MS-XLS] §2.4.173): ifnt, ifmt, then the flag word. The alignment and
+// border body is padded to the 20-byte record Excel writes but stays zero.
+inline Bytes XfPayload(uint16_t font_index, uint16_t format_index,
+                       bool style = false, uint16_t parent = 0) {
+  Bytes payload;
+  Put16(payload, font_index);
+  Put16(payload, format_index);
+  uint16_t flags = 0x0001;  // fLocked, as Excel writes it
+  if (style) {
+    flags |= 0x0004;
+  }
+  flags |= static_cast<uint16_t>((parent & 0x0FFF) << 4);
+  Put16(payload, flags);
+  payload.resize(20, 0);
+  return payload;
+}
+
+// FORMAT ([MS-XLS] §2.4.166) with a compressed (fHighByte = 0) format string.
+inline Bytes FormatPayload(uint16_t ifmt, std::string_view code) {
+  Bytes payload;
+  Put16(payload, ifmt);
+  Put16(payload, static_cast<uint16_t>(code.size()));
+  payload.push_back(0x00);
+  payload.insert(payload.end(), code.begin(), code.end());
+  return payload;
+}
+
+// FORMAT with a UTF-16 (fHighByte = 1) format string.
+inline Bytes FormatPayload(uint16_t ifmt, std::u16string_view code) {
+  Bytes payload;
+  Put16(payload, ifmt);
+  Put16(payload, static_cast<uint16_t>(code.size()));
+  payload.push_back(0x01);
+  for (const char16_t c : code) {
+    Put16(payload, static_cast<uint16_t>(c));
+  }
+  return payload;
+}
+
+// FONT ([MS-XLS] §2.4.146). The font name is UTF-16, which the spec requires
+// for BIFF8; colour defaults to the automatic index.
+inline Bytes FontPayload(std::string_view name, uint16_t height_twips = 200,
+                         bool italic = false, bool bold = false,
+                         uint16_t color = 0x7FFF, uint8_t underline = 0) {
+  Bytes payload;
+  Put16(payload, height_twips);
+  Put16(payload, italic ? 0x0002 : 0x0000);  // grbit.fItalic
+  Put16(payload, color);                     // icv
+  Put16(payload, bold ? 700 : 400);          // bls
+  Put16(payload, 0);                         // sss
+  payload.push_back(underline);              // uls
+  payload.push_back(0x00);                   // bFamily
+  payload.push_back(0x00);                   // bCharSet
+  payload.push_back(0x00);                   // unused3
+  payload.push_back(static_cast<uint8_t>(name.size()));
+  payload.push_back(0x01);  // fHighByte
+  for (const char c : name) {
+    payload.push_back(static_cast<uint8_t>(c));
+    payload.push_back(0x00);
+  }
+  return payload;
+}
+
 // SST payload with compressed strings; counts equal the number of strings.
 inline Bytes Sst(std::initializer_list<std::string_view> strings) {
   Bytes payload;
@@ -246,11 +309,15 @@ struct SheetPlan {
 
 // Builds globals with one BoundSheet8 per plan, appends each plan's substream
 // and patches lbPlyPos so it points at the substream's absolute offset.
+// `globals` holds already-wrapped records (FONT/XF/FORMAT/...) inserted
+// before the BoundSheet8 entries.
 inline Bytes BuildWorkbook(std::vector<SheetPlan> sheets,
-                           const Bytes& sst = Bytes{}) {
+                           const Bytes& sst = Bytes{},
+                           const Bytes& globals = Bytes{}) {
   Bytes stream;
   Rec(stream, kRecBof, Bof());
   Rec(stream, kRecCodepage, CodepagePayload(1252));
+  stream.insert(stream.end(), globals.begin(), globals.end());
   if (!sst.empty()) {
     Rec(stream, kRecSst, sst);
   }

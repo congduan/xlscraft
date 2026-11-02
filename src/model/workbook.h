@@ -62,13 +62,61 @@ struct ErrorValue {
 using CellValue = std::variant<Blank, Number, Text, Bool, ErrorValue>;
 
 // One cell decoded from a worksheet substream. `xf_index` is the Cell
-// structure's ixfe ([MS-XLS] §2.5.19): preserved verbatim for the styles
-// batch, which maps it to an XF record and a SpreadsheetML cellXfs index.
+// structure's ixfe ([MS-XLS] §2.5.19): a zero-based index into
+// Workbook::styles.xfs, preserved verbatim. M2 batch2 maps it to the same
+// index in the SpreadsheetML cellXfs table.
 struct Cell {
   uint16_t row = 0;       // BIFF8 rw, zero-based
   uint16_t col = 0;       // BIFF8 col, zero-based
-  uint16_t xf_index = 0;  // ixfe, preserved for the styles batch
+  uint16_t xf_index = 0;  // ixfe: index into Workbook::styles.xfs
   CellValue value;        // defaults to Blank
+};
+
+// FONT ([MS-XLS] §2.4.146): the parts of the record the styles model keeps.
+// Colour palette resolution and the finer effect flags belong to M4; they are
+// collected here so the mapping does not have to re-parse the binary later.
+struct Font {
+  uint16_t height_twips = 0;  // dyHeight, 1/20 point
+  uint16_t color_index = 0;   // icv, palette index (M4 resolves it)
+  uint16_t weight = 400;      // bls; 700 and above renders bold
+  uint16_t script = 0;        // sss: 0 normal, 1 superscript, 2 subscript
+  uint8_t underline = 0;      // uls: 0 none, 1/0x21 single, 2/0x22 double
+  uint8_t family = 0;         // bFamily
+  uint8_t charset = 0;        // bCharSet
+  bool italic = false;        // grbit.fItalic
+  bool strikeout = false;     // grbit.fStrikeOut
+  bool outline = false;       // grbit.fOutline
+  bool shadow = false;        // grbit.fShadow
+  bool condense = false;      // grbit.fCondense
+  bool extend = false;        // grbit.fExtend
+  std::string name;           // fontName, UTF-8
+};
+
+// XF ([MS-XLS] §2.4.173): the parts of the record the styles skeleton needs.
+// The alignment, border, fill and protection sub-structures arrive in M4.
+struct Xf {
+  uint16_t font_index = 0;    // ifnt: index into Workbook::styles.fonts
+  uint16_t format_index = 0;  // ifmt: numFmtId (built-in or FORMAT record)
+  uint16_t parent = 0;        // ixfParent: index into the XF collection
+  bool locked = false;        // grbit.fLocked
+  bool hidden = false;        // grbit.fHidden
+  bool is_style = false;      // grbit.fStyle: cell style XF, not a cell XF
+};
+
+// FORMAT ([MS-XLS] §2.4.166): a custom number format string. Built-in
+// identifiers never need a record, so this vector normally holds only ids in
+// the custom range (>= 164).
+struct NumberFormat {
+  uint16_t id = 0;   // ifmt
+  std::string code;  // stFormat, UTF-8
+};
+
+// The workbook's style tables in record order. A record's position is its
+// index: XF.ifnt indexes `fonts` and Cell.xf_index indexes `xfs`.
+struct Styles {
+  std::vector<Font> fonts;
+  std::vector<Xf> xfs;
+  std::vector<NumberFormat> number_formats;
 };
 
 // One entry of the workbook's sheet index, decoded from BoundSheet8
@@ -79,7 +127,7 @@ struct SheetEntry {
   uint32_t boundsheet_pos;  // lbPlyPos: stream offset of the sheet's BOF
   SheetVisibility visibility = SheetVisibility::kVisible;
   SheetType type = SheetType::kWorksheet;
-  std::vector<Cell> cells;  // LabelSst cells in record order
+  std::vector<Cell> cells;  // decoded cells in record order
 };
 
 // True when the sheet substream is a worksheet and should be written to the
@@ -96,6 +144,7 @@ struct Workbook {
   std::vector<SheetEntry> sheets;  // in BoundSheet8 order
   std::vector<std::string> sst;    // unique shared strings, UTF-8, SST order
   uint32_t sst_total = 0;          // SST cstTotal: references incl. duplicates
+  Styles styles;                   // FONT/XF/FORMAT tables in record order
 };
 
 }  // namespace xlscraft::model

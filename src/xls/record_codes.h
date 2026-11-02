@@ -34,6 +34,9 @@ inline constexpr uint16_t kRecNumber = 0x0203;      // §2.4.180 Number
 inline constexpr uint16_t kRecRk = 0x027E;          // §2.4.220 RK
 inline constexpr uint16_t kRecMulRk = 0x00BD;       // §2.4.175 MulRk
 inline constexpr uint16_t kRecBoolErr = 0x0205;     // §2.4.24 BoolErr
+inline constexpr uint16_t kRecFont = 0x0031;        // §2.4.146 Font
+inline constexpr uint16_t kRecFormat = 0x041E;      // §2.4.166 Format
+inline constexpr uint16_t kRecXf = 0x00E0;          // §2.4.173 XF
 
 }  // namespace xlscraft::xls
 
