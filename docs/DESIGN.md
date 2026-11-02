@@ -120,7 +120,7 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ◐ BOF/EOF substream walk (globals only; sheet substreams pending)
 - ✅ BOUNDSHEET sheet table (name/type/visibility)
 - ☐ SST shared strings with continue chains
-- ◐ code page (CODEPAGE 0x0042) → charset decode (globals + sheet names)
+- ✅ code page (CODEPAGE 0x0042) → charset decode (globals + sheet names)
 
 ### 6.3 Cells
 - ☐ LABELSST / NUMBER / RK / MULRK / BOOLERR / BLANK / LABEL

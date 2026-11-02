@@ -21,14 +21,37 @@
 
 namespace xlscraft::model {
 
+// BoundSheet8.hsState ([MS-XLS] §2.4.28 / §2.5.14): sheet visibility.
+enum class SheetVisibility {
+  kVisible,     // hsState 0
+  kHidden,      // hsState 1
+  kVeryHidden,  // hsState 2
+};
+
+// BoundSheet8.dt ([MS-XLS] §2.4.28 / §2.5.15): substream type behind the
+// sheet entry.
+enum class SheetType {
+  kWorksheet,   // dt 0x0000
+  kMacroSheet,  // dt 0x0001
+  kChart,       // dt 0x0002
+  kVbaModule,   // dt 0x0006 (BIFF8)
+};
+
 // One entry of the workbook's sheet index, decoded from BoundSheet8
 // ([MS-XLS] §2.4.28). Cells and formatting of the sheet itself live in a
 // separate substream, located by `boundsheet_pos`.
 struct SheetEntry {
   std::string name;         // UTF-8
   uint32_t boundsheet_pos;  // lbPlyPos: stream offset of the sheet's BOF
-  bool visible;             // hsState == 0; see KNOWN-SIMPLIFICATIONS
+  SheetVisibility visibility = SheetVisibility::kVisible;
+  SheetType type = SheetType::kWorksheet;
 };
+
+// True when the sheet substream is a worksheet and should be written to the
+// output workbook; macro/chart/VBA substreams are skipped.
+inline bool IsWritable(SheetType type) {
+  return type == SheetType::kWorksheet;
+}
 
 // Format-neutral workbook globals ([MS-XLS] §2.1.7.2). Layers above the
 // parser see this type only, never raw BIFF records.

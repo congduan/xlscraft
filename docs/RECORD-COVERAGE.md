@@ -11,9 +11,9 @@ Every implemented record has a `kRecXxx` constant in
 | Record | Id | Spec | Status | Test / notes |
 | --- | --- | --- | --- | --- |
 | BOF | 0x0809 | §2.4.21 | ✅ | `M1GlobalsTest.ParsesCodepageAndSheetIndex` |
-| BOF `vers`/`dt` value validation | 0x0809 | §2.4.21 | ◐ | values accepted unchecked; see KNOWN-SIMPLIFICATIONS |
+| BOF `vers`/`dt` value validation | 0x0809 | §2.4.21 | ✅ | `BofWrongVersionIsError`, `BofWrongSubstreamIsError`, `BofTooShortIsError` |
 | CodePage | 0x0042 | §2.4.52 | ✅ | `ParsesCodepageAndSheetIndex`, `UnicodeCodepageDecodesUtf16SheetName` |
-| BoundSheet8 | 0x0085 | §2.4.28 | ✅ | `ParsesCodepageAndSheetIndex`, `UnicodeCodepageDecodesUtf16SheetName`, `AnsiCodepageDecodesLatin1SheetName` |
+| BoundSheet8 | 0x0085 | §2.4.28 | ✅ | `ParsesCodepageAndSheetIndex`, `SheetTypeDecodesFromGrbitHighByte`, `CompressedNameIsLatin1RegardlessOfCodepage` |
 | EOF — terminates globals | 0x000A | §2.4.103 | ✅ | `ParsesCodepageAndSheetIndex`, `MissingEofIsError` |
 | EOF — sheet substream boundaries | 0x000A | §2.4.103 | ☐ | sheet slicing follows from `SheetEntry::boundsheet_pos` |
 | SST | 0x00FC | §2.4.265 | ☐ | `model::Workbook::sst` reserved, left empty |
@@ -30,3 +30,6 @@ Every implemented record has a `kRecXxx` constant in
 | Truncated record header | `M1GlobalsTest.TruncatedRecordHeaderIsError` |
 | BoundSheet8 name past end of record | `M1GlobalsTest.BoundSheetNamePastEndIsError` |
 | Unknown records skipped | `M1GlobalsTest.UnknownRecordsAreSkipped` |
+| Reserved hsState (3) rejected | `M1GlobalsTest.ReservedHsStateIsError` |
+| Unknown sheet type rejected | `M1GlobalsTest.UnknownSheetTypeIsError` |
+| BOF too short / wrong vers / wrong dt | `M1GlobalsTest.BofTooShortIsError`, `BofWrongVersionIsError`, `BofWrongSubstreamIsError` |

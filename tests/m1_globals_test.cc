@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "model/workbook.h"
 #include "xls/record_codes.h"
 #include "xls/workbook_parser.h"
 
@@ -44,14 +45,18 @@ void Rec(Bytes& out, uint16_t id, const Bytes& payload) {
   out.insert(out.end(), payload.begin(), payload.end());
 }
 
-// A minimal but structurally valid BOF: vers=0x0600, dt=0x0005 (globals).
-Bytes Bof() {
+Bytes BofWith(uint16_t vers, uint16_t dt) {
   Bytes payload;
-  Put16(payload, 0x0600);
-  Put16(payload, 0x0005);
+  Put16(payload, vers);
+  Put16(payload, dt);
   Put16(payload, 0x0DBB);  // rupBuild
   Put16(payload, 0x07CD);  // rupYear
   return payload;
+}
+
+// A minimal but structurally valid BOF: vers=0x0600, dt=0x0005 (globals).
+Bytes Bof() {
+  return BofWith(0x0600, 0x0005);
 }
 
 Bytes CodepagePayload(uint16_t codepage) {
@@ -104,15 +109,91 @@ TEST(M1GlobalsTest, ParsesCodepageAndSheetIndex) {
 
   EXPECT_EQ(workbook->sheets[0].name, "Alpha");
   EXPECT_EQ(workbook->sheets[0].boundsheet_pos, 0x0100u);
-  EXPECT_TRUE(workbook->sheets[0].visible);
+  EXPECT_EQ(workbook->sheets[0].visibility, model::SheetVisibility::kVisible);
+  EXPECT_EQ(workbook->sheets[0].type, model::SheetType::kWorksheet);
 
   EXPECT_EQ(workbook->sheets[1].name, "Beta");
   EXPECT_EQ(workbook->sheets[1].boundsheet_pos, 0x0200u);
-  EXPECT_FALSE(workbook->sheets[1].visible);
+  EXPECT_EQ(workbook->sheets[1].visibility, model::SheetVisibility::kHidden);
 
   EXPECT_EQ(workbook->sheets[2].name, "Gamma");
-  EXPECT_FALSE(workbook->sheets[2].visible);  // hsState 2: very hidden
+  EXPECT_EQ(workbook->sheets[2].visibility,
+            model::SheetVisibility::kVeryHidden);  // hsState 2
   EXPECT_TRUE(workbook->sst.empty());
+}
+
+TEST(M1GlobalsTest, SheetTypeDecodesFromGrbitHighByte) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecCodepage, CodepagePayload(1252));
+  // grbit high byte: 0x00 worksheet, 0x01 macro, 0x02 chart, 0x06 VBA.
+  Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0100, 0x0000, "WS"));
+  Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0200, 0x0100, "Mac"));
+  Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0300, 0x0200, "Chart"));
+  Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0400, 0x0600, "VBA"));
+  Rec(stream, kRecEof, Bytes{});
+
+  auto workbook = ParseWorkbook(stream);
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets.size(), 4u);
+  EXPECT_EQ(workbook->sheets[0].type, model::SheetType::kWorksheet);
+  EXPECT_EQ(workbook->sheets[1].type, model::SheetType::kMacroSheet);
+  EXPECT_EQ(workbook->sheets[2].type, model::SheetType::kChart);
+  EXPECT_EQ(workbook->sheets[3].type, model::SheetType::kVbaModule);
+  EXPECT_TRUE(model::IsWritable(workbook->sheets[0].type));
+  EXPECT_FALSE(model::IsWritable(workbook->sheets[1].type));
+  EXPECT_FALSE(model::IsWritable(workbook->sheets[2].type));
+  EXPECT_FALSE(model::IsWritable(workbook->sheets[3].type));
+}
+
+TEST(M1GlobalsTest, ReservedHsStateIsError) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0100, 0x0003, "X"));
+  Rec(stream, kRecEof, Bytes{});
+
+  auto workbook = ParseWorkbook(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("hsState"), std::string::npos);
+}
+
+TEST(M1GlobalsTest, UnknownSheetTypeIsError) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecBoundSheet,
+      BoundSheetCompressed(0x0100, 0x0300, "Dlg"));  // dt 3: dialog, unused
+  Rec(stream, kRecEof, Bytes{});
+
+  auto workbook = ParseWorkbook(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("sheet type"), std::string::npos);
+}
+
+TEST(M1GlobalsTest, BofTooShortIsError) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bytes{0x00, 0x06});  // only vers, no dt
+
+  auto workbook = ParseWorkbook(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("too short"), std::string::npos);
+}
+
+TEST(M1GlobalsTest, BofWrongVersionIsError) {
+  Bytes stream;
+  Rec(stream, kRecBof, BofWith(0x0500, 0x0005));  // BIFF5
+
+  auto workbook = ParseWorkbook(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("BIFF8"), std::string::npos);
+}
+
+TEST(M1GlobalsTest, BofWrongSubstreamIsError) {
+  Bytes stream;
+  Rec(stream, kRecBof, BofWith(0x0600, 0x0010));  // dt 0x0010: worksheet
+
+  auto workbook = ParseWorkbook(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("globals"), std::string::npos);
 }
 
 TEST(M1GlobalsTest, MissingBofIsError) {
@@ -182,17 +263,21 @@ TEST(M1GlobalsTest, UnicodeCodepageDecodesUtf16SheetName) {
   EXPECT_EQ(workbook->sheets[0].name, "\xE8\xA1\xA8\xE6\xA0\xBC");
 }
 
-TEST(M1GlobalsTest, AnsiCodepageDecodesLatin1SheetName) {
+TEST(M1GlobalsTest, CompressedNameIsLatin1RegardlessOfCodepage) {
+  // [MS-XLS] §2.5.240: fHighByte = 0 bytes are U+0000..U+00FF directly, even
+  // though the workbook declares a non-Unicode code page. 0x80 must be
+  // U+0080, not the CP1252 '€' (U+20AC).
   Bytes stream;
   Rec(stream, kRecBof, Bof());
   Rec(stream, kRecCodepage, CodepagePayload(1252));
-  Rec(stream, kRecBoundSheet, BoundSheetCompressed(0x0500, 0x0000, "Caf\xE9"));
+  Rec(stream, kRecBoundSheet,
+      BoundSheetCompressed(0x0500, 0x0000, "Caf\xE9\x80"));
   Rec(stream, kRecEof, Bytes{});
 
   auto workbook = ParseWorkbook(stream);
   ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
   ASSERT_EQ(workbook->sheets.size(), 1u);
-  EXPECT_EQ(workbook->sheets[0].name, "Caf\xC3\xA9");
+  EXPECT_EQ(workbook->sheets[0].name, "Caf\xC3\xA9\xC2\x80");
 }
 
 TEST(M1GlobalsTest, BoundSheetNamePastEndIsError) {

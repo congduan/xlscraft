@@ -39,12 +39,17 @@ constexpr size_t kBoundSheetGrbitOffset = 4;
 constexpr size_t kBoundSheetCchOffset = 6;
 constexpr size_t kBoundSheetHighByteOffset = 7;
 
-// grbit's low two bits are hsState: 0 visible, 1 hidden, 2 very hidden.
+// grbit ([MS-XLS] §2.5.14): low two bits hsState (visibility), high byte dt
+// (substream type); reserved bits in between are ignored.
 constexpr uint16_t kHsStateMask = 0x0003;
 constexpr uint8_t kHighByteFlag = 0x01;
+constexpr uint16_t kSheetTypeShift = 8;
 
-// CODEPAGE cv value meaning "the workbook is Unicode" ([MS-XLS] §2.4.52).
-constexpr uint32_t kUnicodeCodepage = 1200;
+// BOF ([MS-XLS] §2.4.21): field layout and the constants required of a
+// workbook globals substream.
+constexpr size_t kBofFieldSize = 4;  // vers (2) + dt (2)
+constexpr uint16_t kBofVersBiff8 = 0x0600;
+constexpr uint16_t kBofDtGlobals = 0x0005;
 
 // U+FFFD, emitted for bytes that no code page can decode.
 constexpr uint32_t kReplacementCharacter = 0xFFFD;
@@ -79,30 +84,15 @@ std::string DecodeUtf16(Bytes in) {
   return out;
 }
 
-// ShortXLUnicodeString with fHighByte == 0 stores one byte per character
-// ([MS-XLS] §2.5.296). Sheet names in 8-bit workbooks use the workbook's ANSI
-// code page (the CodePage record), so the bytes are decoded through it; a
-// Unicode workbook (CODEPAGE 1200) stores U+0000..U+00FF directly.
-std::string DecodeShortString(Bytes in, uint32_t codepage) {
-  if (codepage == kUnicodeCodepage) {
-    return DecodeLatin1(in);
-  }
-  std::string out;
-  size_t pos = 0;
-  while (pos < in.size()) {
-    const size_t used = base::DecodeAnsiChar(codepage, in.subspan(pos), out);
-    if (used == 0) {
-      base::AppendUtf8(out, kReplacementCharacter);
-      ++pos;
-    } else {
-      pos += used;
-    }
-  }
-  return out;
+// ShortXLUnicodeString with fHighByte == 0 stores one byte per character,
+// each byte directly representing U+0000..U+00FF ([MS-XLS] §2.5.240). It is
+// NOT text in the workbook's ANSI code page — decode as Latin-1 regardless of
+// the CodePage record.
+std::string DecodeShortString(Bytes in) {
+  return DecodeLatin1(in);
 }
 
-std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec,
-                                                        uint32_t codepage) {
+std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec) {
   const Bytes data = rec.data;
   if (data.size() < kBoundSheetHeaderSize) {
     return std::unexpected(Error{"BOUNDSHEET record too short"});
@@ -118,9 +108,37 @@ std::expected<model::SheetEntry, Error> ParseBoundSheet(const Record& rec,
 
   model::SheetEntry entry;
   entry.boundsheet_pos = base::U32(data, kBoundSheetPosOffset);
-  entry.visible = (base::U16(data, kBoundSheetGrbitOffset) & kHsStateMask) == 0;
-  entry.name =
-      high_byte ? DecodeUtf16(chars) : DecodeShortString(chars, codepage);
+  const uint16_t grbit = base::U16(data, kBoundSheetGrbitOffset);
+  switch (grbit & kHsStateMask) {
+    case 0:
+      entry.visibility = model::SheetVisibility::kVisible;
+      break;
+    case 1:
+      entry.visibility = model::SheetVisibility::kHidden;
+      break;
+    case 2:
+      entry.visibility = model::SheetVisibility::kVeryHidden;
+      break;
+    default:
+      return std::unexpected(Error{"BOUNDSHEET hsState 3 is reserved"});
+  }
+  switch (grbit >> kSheetTypeShift) {
+    case 0x0000:
+      entry.type = model::SheetType::kWorksheet;
+      break;
+    case 0x0001:
+      entry.type = model::SheetType::kMacroSheet;
+      break;
+    case 0x0002:
+      entry.type = model::SheetType::kChart;
+      break;
+    case 0x0006:
+      entry.type = model::SheetType::kVbaModule;
+      break;
+    default:
+      return std::unexpected(Error{"BOUNDSHEET dt is not a known sheet type"});
+  }
+  entry.name = high_byte ? DecodeUtf16(chars) : DecodeShortString(chars);
   return entry;
 }
 
@@ -138,8 +156,20 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
   if ((*first)->id != kRecBof) {
     return std::unexpected(Error{"workbook globals do not start with BOF"});
   }
-  // BOF.vers and BOF.dt ([MS-XLS] §2.4.21) are deliberately not validated
-  // yet; see docs/KNOWN-SIMPLIFICATIONS.md.
+  if (const Bytes bof = (*first)->data; bof.size() < kBofFieldSize) {
+    return std::unexpected(Error{"BOF record too short"});
+  } else {
+    // [MS-XLS] §2.4.21: the globals substream BOF has vers = 0x0600 (BIFF8)
+    // and dt = 0x0005 (workbook globals).
+    const uint16_t vers = base::U16(bof, 0);
+    const uint16_t dt = base::U16(bof, 2);
+    if (vers != kBofVersBiff8) {
+      return std::unexpected(Error{"BOF vers is not BIFF8 (0x0600)"});
+    }
+    if (dt != kBofDtGlobals) {
+      return std::unexpected(Error{"BOF dt is not workbook globals (0x0005)"});
+    }
+  }
 
   model::Workbook workbook;
   for (;;) {
@@ -165,7 +195,7 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
         break;
       }
       case kRecBoundSheet: {
-        auto sheet = ParseBoundSheet(rec, workbook.codepage);
+        auto sheet = ParseBoundSheet(rec);
         if (!sheet) {
           return std::unexpected(std::move(sheet.error()));
         }
