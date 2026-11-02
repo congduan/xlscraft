@@ -122,7 +122,7 @@ inline Bytes LabelSst(uint16_t row, uint16_t col, uint16_t xf, uint32_t isst) {
   return payload;
 }
 
-// NUMBER ([MS-XLS] §2.4.185): rw, col, ixfe, then an 8-byte IEEE 754 double.
+// NUMBER ([MS-XLS] §2.4.180): rw, col, ixfe, then an 8-byte IEEE 754 double.
 inline Bytes NumberCell(uint16_t row, uint16_t col, uint16_t xf, double value) {
   Bytes payload;
   Put16(payload, row);
@@ -134,7 +134,7 @@ inline Bytes NumberCell(uint16_t row, uint16_t col, uint16_t xf, double value) {
   return payload;
 }
 
-// RkNumber ([MS-XLS] §2.5.122) encoding of a signed 30-bit integer. Bit 1
+// RkNumber ([MS-XLS] §2.5.217) encoding of a signed 30-bit integer. Bit 1
 // selects the integer form and bit 0 the "stored value is 100x" flag.
 inline uint32_t RkInt(int32_t value, bool times_hundred = false) {
   return (static_cast<uint32_t>(value) << 2) | 0x2u |
@@ -150,7 +150,7 @@ inline uint32_t RkDouble(double value, bool times_hundred = false) {
   return (high & 0xFFFFFFFCu) | (times_hundred ? 0x1u : 0x0u);
 }
 
-// RK ([MS-XLS] §2.4.232): rw, col, ixfe, RkNumber.
+// RK ([MS-XLS] §2.4.220): rw, col, ixfe, RkNumber.
 inline Bytes RkCell(uint16_t row, uint16_t col, uint16_t xf, uint32_t rk) {
   Bytes payload;
   Put16(payload, row);
@@ -160,7 +160,7 @@ inline Bytes RkCell(uint16_t row, uint16_t col, uint16_t xf, uint32_t rk) {
   return payload;
 }
 
-// MULRK ([MS-XLS] §2.4.188): rw, colFirst, an array of (ixfe, RkNumber), then
+// MULRK ([MS-XLS] §2.4.175): rw, colFirst, an array of (ixfe, RkNumber), then
 // colLast. Each entry occupies one consecutive column starting at colFirst.
 inline Bytes MulRkCell(
     uint16_t row, uint16_t col_first,
@@ -180,7 +180,7 @@ inline Bytes MulRkCell(
   return payload;
 }
 
-// BOOLERR ([MS-XLS] §2.4.26) in boolean form: bBoolErr = 0/1, fError = 0.
+// BOOLERR ([MS-XLS] §2.4.24) in boolean form: bBoolErr = 0/1, fError = 0.
 inline Bytes BoolCell(uint16_t row, uint16_t col, uint16_t xf, bool value) {
   Bytes payload;
   Put16(payload, row);

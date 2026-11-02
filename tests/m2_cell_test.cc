@@ -33,6 +33,8 @@ using test::Bytes;
 using test::ErrorCell;
 using test::MulRkCell;
 using test::NumberCell;
+using test::Put16;
+using test::Put32;
 using test::RkCell;
 using test::RkDouble;
 using test::RkInt;
@@ -215,6 +217,38 @@ TEST(M2CellTest, MulRkColumnOutsideGridIsError) {
       {{kRecMulRk, MulRkCell(0, 255, {{0, RkInt(1)}, {0, RkInt(2)}})}});
   ASSERT_FALSE(workbook.has_value());
   EXPECT_NE(workbook.error().message.find("BIFF8 grid"), std::string::npos);
+}
+
+TEST(M2CellTest, MulRkColLastMismatchIsError) {
+  // One RkRec starting at column 3 must carry colLast = 3; a truncated
+  // array claiming colLast = 4 ([MS-XLS] §2.4.175) is rejected.
+  Bytes payload;
+  Put16(payload, 0);  // row
+  Put16(payload, 3);  // colFirst
+  Put16(payload, 0);  // ixfe
+  Put32(payload, RkInt(7));
+  Put16(payload, 4);  // colLast disagrees with the single entry
+  auto workbook = ParseOneSheet({{kRecMulRk, std::move(payload)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("colLast"), std::string::npos);
+}
+
+TEST(M2CellTest, BoolErrInvalidBooleanByteIsError) {
+  // Bes ([MS-XLS] §2.5.10) admits only 0x00 and 0x01 in the Boolean form,
+  // but Excel can save an error code there with fError = 0; the value is
+  // degraded to an error cell instead of rejecting the workbook.
+  Bytes payload;
+  Put16(payload, 1);        // row
+  Put16(payload, 2);        // col
+  Put16(payload, 0);        // ixfe
+  payload.push_back(0x02);  // invalid bBoolErr
+  payload.push_back(0x00);  // fError = 0
+  auto workbook = ParseOneSheet({{kRecBoolErr, std::move(payload)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const auto& cell = workbook->sheets[0].cells[0];
+  const auto* error = std::get_if<model::ErrorValue>(&cell.value);
+  ASSERT_NE(error, nullptr);
+  EXPECT_EQ(error->code, 0x02);
 }
 
 TEST(M2CellTest, BoolErrTooShortIsError) {

@@ -160,8 +160,17 @@ std::expected<std::vector<model::Cell>, Error> ParseMulRk(const Record& rec) {
   }
   const uint16_t row = base::U16(rec.data, kCellRowOffset);
   const uint32_t col_first = base::U16(rec.data, kCellColOffset);
-  std::vector<model::Cell> cells;
+  const uint32_t col_last =
+      base::U16(rec.data, rec.data.size() - kMulRkFooterSize);
   const size_t count = entries_size / kRkRecSize;
+  // MulRk ([MS-XLS] §2.4.175): the RkRec array covers colFirst..colLast, so
+  // the entry count is determined by the two column fields and must agree
+  // with the payload length. A single entry has colFirst == colLast.
+  if (count == 0 || col_last < col_first || col_last - col_first != count - 1) {
+    return std::unexpected(
+        Error{"MULRK colLast does not match the RkRec array"});
+  }
+  std::vector<model::Cell> cells;
   cells.reserve(count);
   for (size_t i = 0; i < count; ++i) {
     const size_t entry = kMulRkHeaderSize + i * kRkRecSize;
@@ -188,7 +197,12 @@ std::expected<model::Cell, Error> ParseBoolErr(const Record& rec) {
   const uint8_t raw = rec.data[kBoolErrValueOffset];
   const uint8_t is_error = rec.data[kBoolErrIsErrorOffset];
   if (is_error == 0) {
-    cell->value = model::Bool{raw != 0};
+    // Bes ([MS-XLS] §2.5.10): the Boolean form admits 0x00 and 0x01, but
+    // the product-behavior note records that Excel can save an error code
+    // in the value field with fError = 0. Anything above 1 is therefore
+    // degraded to an error cell instead of rejecting the workbook.
+    cell->value = raw > 1 ? model::CellValue{model::ErrorValue{raw}}
+                          : model::CellValue{model::Bool{raw != 0}};
   } else if (is_error == 1) {
     cell->value = model::ErrorValue{raw};
   } else {
