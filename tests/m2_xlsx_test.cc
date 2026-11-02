@@ -51,6 +51,14 @@ model::Cell StyledNumberCell(uint16_t row, uint16_t col, uint16_t xf,
   return cell;
 }
 
+model::Cell InlineTextCell(uint16_t row, uint16_t col, std::string text) {
+  model::Cell cell;
+  cell.row = row;
+  cell.col = col;
+  cell.value = model::InlineText{std::move(text)};
+  return cell;
+}
+
 model::SheetEntry Sheet(std::string name, std::vector<model::Cell> cells) {
   model::SheetEntry sheet;
   sheet.name = std::move(name);
@@ -179,6 +187,60 @@ TEST(M2XlsxTest, RejectsUnknownErrorCode) {
   auto package = Write(workbook);
   ASSERT_FALSE(package.has_value());
   EXPECT_NE(package.error().message.find("error code"), std::string::npos);
+}
+
+TEST(M2XlsxTest, WritesInlineLabelString) {
+  model::Workbook workbook;
+  workbook.sheets.push_back(Sheet("L", {InlineTextCell(0, 0, "inline")}));
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_NE(sheet.find("<c r=\"A1\" t=\"inlineStr\"><is><t>inline</t></is>"
+                       "</c>"),
+            std::string::npos)
+      << sheet;
+}
+
+TEST(M2XlsxTest, PreservesInlineStringWhitespace) {
+  model::Workbook workbook;
+  workbook.sheets.push_back(Sheet("L", {InlineTextCell(0, 0, " padded ")}));
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_NE(sheet.find("<is><t xml:space=\"preserve\"> padded </t></is>"),
+            std::string::npos)
+      << sheet;
+}
+
+TEST(M2XlsxTest, ConvertsLabelWorkbookEndToEnd) {
+  const Bytes workbook_stream = xls::test::BuildWorkbook(
+      {{"Sheet1", 0x0000,
+        xls::test::SheetWithRecords(
+            {{xls::kRecLabel, xls::test::LabelCell(0, 0, 0, "inline")},
+             {xls::kRecLabel,
+              xls::test::LabelCellUtf16(1, 0, 0, u"宽字符")}})}});
+
+  cfb::test::CfbBuilder builder;
+  builder.AddStream("Workbook", workbook_stream);
+  const Bytes container = builder.Build();
+
+  auto reader = cfb::CfbReader::Open(container);
+  ASSERT_TRUE(reader.has_value()) << reader.error().message;
+  auto stream = reader->ReadStream("Workbook");
+  ASSERT_TRUE(stream.has_value()) << stream.error().message;
+
+  auto workbook = xls::ParseWorkbook(*stream);
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  auto package = Write(*workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+
+  const std::string sheet = Part(*package, "xl/worksheets/sheet1.xml");
+  EXPECT_NE(sheet.find("<c r=\"A1\" t=\"inlineStr\"><is><t>inline</t></is>"
+                       "</c>"),
+            std::string::npos)
+      << sheet;
+  EXPECT_NE(sheet.find("<c r=\"A2\" t=\"inlineStr\"><is><t>宽字符</t></is>"
+                       "</c>"),
+            std::string::npos)
+      << sheet;
 }
 
 TEST(M2XlsxTest, SkipsBlankCells) {

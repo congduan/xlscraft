@@ -251,7 +251,8 @@ std::expected<std::string_view, Error> ErrorText(uint8_t code) {
 
 struct CellOutput {
   const char* type;  // ST_CellType; nullptr leaves t off (numeric default)
-  std::string text;  // <v> content
+  std::string text;  // <v> content or the inline string text
+  bool inline_string = false;  // write <is><t> instead of <v>
 };
 
 // Renders one cell value; Blank produces nullopt and is not written at all.
@@ -262,6 +263,9 @@ std::expected<std::optional<CellOutput>, Error> RenderCellValue(
       return std::unexpected(Error{"cell shared-string index is out of range"});
     }
     return CellOutput{"s", std::to_string(text->sst_index)};
+  }
+  if (const auto* inline_text = std::get_if<model::InlineText>(&cell.value)) {
+    return CellOutput{"inlineStr", inline_text->text, true};
   }
   if (const auto* number = std::get_if<model::Number>(&cell.value)) {
     auto formatted = FormatNumber(number->value);
@@ -641,8 +645,18 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     if ((*rendered)->type != nullptr) {
       Attr(node, "t", (*rendered)->type);
     }
-    pugi::xml_node value = node.append_child("v");
-    value.text().set((*rendered)->text.c_str());
+    if ((*rendered)->inline_string) {
+      pugi::xml_node is = node.append_child("is");
+      pugi::xml_node text = is.append_child("t");
+      if (StartsOrEndsWithWhitespace((*rendered)->text)) {
+        Attr(text, "xml:space", "preserve");
+      }
+      const std::string safe = XmlSafe((*rendered)->text);
+      text.text().set(safe.c_str());
+    } else {
+      pugi::xml_node value = node.append_child("v");
+      value.text().set((*rendered)->text.c_str());
+    }
   }
   return Serialize(document);
 }

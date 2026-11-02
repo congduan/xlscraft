@@ -122,6 +122,35 @@ inline Bytes LabelSst(uint16_t row, uint16_t col, uint16_t xf, uint32_t isst) {
   return payload;
 }
 
+// LABEL ([MS-XLS] §2.4.148): Cell + XLUnicodeString (§2.5.294), compressed
+// (fHighByte = 0) form. Each character is one Latin-1 byte.
+inline Bytes LabelCell(uint16_t row, uint16_t col, uint16_t xf,
+                       std::string_view text) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  Put16(payload, static_cast<uint16_t>(text.size()));
+  payload.push_back(0x00);
+  payload.insert(payload.end(), text.begin(), text.end());
+  return payload;
+}
+
+// LABEL with a UTF-16 (fHighByte = 1) string.
+inline Bytes LabelCellUtf16(uint16_t row, uint16_t col, uint16_t xf,
+                            std::u16string_view text) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col);
+  Put16(payload, xf);
+  Put16(payload, static_cast<uint16_t>(text.size()));
+  payload.push_back(0x01);
+  for (const char16_t c : text) {
+    Put16(payload, static_cast<uint16_t>(c));
+  }
+  return payload;
+}
+
 // NUMBER ([MS-XLS] §2.4.180): rw, col, ixfe, then an 8-byte IEEE 754 double.
 inline Bytes NumberCell(uint16_t row, uint16_t col, uint16_t xf, double value) {
   Bytes payload;

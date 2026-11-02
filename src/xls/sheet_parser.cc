@@ -25,6 +25,7 @@
 
 #include "base/binary.h"
 #include "xls/record_codes.h"
+#include "xls/unicode.h"
 
 namespace xlscraft::xls {
 namespace {
@@ -46,6 +47,14 @@ constexpr size_t kCellXfOffset = 4;
 // LabelSst (§2.4.149): Cell + isst (4).
 constexpr size_t kLabelSstSize = 10;
 constexpr size_t kLabelSstIndexOffset = 6;
+
+// Label (§2.4.148): Cell + XLUnicodeString (§2.5.294): cch (2), flags (1),
+// then one or two bytes per character.
+constexpr size_t kLabelCchOffset = 6;
+constexpr size_t kLabelFlagsOffset = 8;
+constexpr size_t kLabelCharsOffset = 9;
+constexpr size_t kLabelHeaderSize = kLabelCharsOffset;
+constexpr uint8_t kLabelHighByteFlag = 0x01;
 
 // Number (§2.4.180): Cell + num (8-byte IEEE 754 double).
 constexpr size_t kNumberSize = 14;
@@ -101,6 +110,28 @@ std::expected<model::Cell, Error> ParseLabelSst(const Record& rec) {
     return cell;
   }
   cell->value = model::Text{base::U32(rec.data, kLabelSstIndexOffset)};
+  return cell;
+}
+
+// Label ([MS-XLS] §2.4.148) inlines an XLUnicodeString ([MS-XLS] §2.5.294).
+// Unlike an SST string it has no rich/phonetic fields and no Continue chain,
+// so the characters must fit inside this record.
+std::expected<model::Cell, Error> ParseLabel(const Record& rec) {
+  auto cell = ReadCellHeader(rec.data, kLabelHeaderSize, "LABEL");
+  if (!cell) {
+    return cell;
+  }
+  const uint16_t cch = base::U16(rec.data, kLabelCchOffset);
+  const bool high_byte =
+      (rec.data[kLabelFlagsOffset] & kLabelHighByteFlag) != 0;
+  const size_t char_bytes =
+      high_byte ? static_cast<size_t>(cch) * 2 : static_cast<size_t>(cch);
+  if (rec.data.size() - kLabelCharsOffset < char_bytes) {
+    return std::unexpected(Error{"LABEL string out of bounds"});
+  }
+  const Bytes chars = rec.data.subspan(kLabelCharsOffset, char_bytes);
+  cell->value = model::InlineText{high_byte ? detail::Utf16BytesToUtf8(chars)
+                                            : detail::Latin1ToUtf8(chars)};
   return cell;
 }
 
@@ -218,6 +249,14 @@ std::expected<void, Error> AppendCells(const Record& rec,
   switch (rec.id) {
     case kRecLabelSst: {
       auto cell = ParseLabelSst(rec);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    case kRecLabel: {
+      auto cell = ParseLabel(rec);
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }

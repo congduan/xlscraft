@@ -162,6 +162,59 @@ TEST(M2CellTest, InterleavesNumericAndTextRecordsInRecordOrder) {
   EXPECT_DOUBLE_EQ(AsNumber(cells[2]).value, 9.0);
 }
 
+TEST(M2CellTest, DecodesLabelCompressed) {
+  auto workbook =
+      ParseOneSheet({{kRecLabel, test::LabelCell(3, 4, 6, "Hello")}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
+  const model::Cell& cell = workbook->sheets[0].cells[0];
+  EXPECT_EQ(cell.row, 3);
+  EXPECT_EQ(cell.col, 4);
+  EXPECT_EQ(cell.xf_index, 6);
+  ASSERT_TRUE(std::holds_alternative<model::InlineText>(cell.value));
+  EXPECT_EQ(std::get<model::InlineText>(cell.value).text, "Hello");
+}
+
+TEST(M2CellTest, DecodesLabelUtf16) {
+  auto workbook =
+      ParseOneSheet({{kRecLabel, test::LabelCellUtf16(0, 0, 0, u"Grüße")}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
+  ASSERT_TRUE(std::holds_alternative<model::InlineText>(
+      workbook->sheets[0].cells[0].value));
+  EXPECT_EQ(
+      std::get<model::InlineText>(workbook->sheets[0].cells[0].value).text,
+      "Grüße");
+}
+
+TEST(M2CellTest, LabelCompressedBytesAreLatin1) {
+  // XLUnicodeString's compressed form maps each byte directly to
+  // U+0000..U+00FF ([MS-XLS] §2.5.294), not through the workbook code page.
+  auto workbook = ParseOneSheet(
+      {{kRecLabel, test::LabelCell(0, 0, 0, std::string_view("caf\xE9", 4))}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
+  EXPECT_EQ(
+      std::get<model::InlineText>(workbook->sheets[0].cells[0].value).text,
+      "café");
+}
+
+TEST(M2CellTest, LabelTooShortIsError) {
+  auto workbook = ParseOneSheet({{kRecLabel, Bytes(8, 0x00)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("LABEL"), std::string::npos);
+  EXPECT_NE(workbook.error().message.find("too short"), std::string::npos);
+}
+
+TEST(M2CellTest, LabelStringPastEndIsError) {
+  Bytes payload = test::LabelCell(0, 0, 0, "abc");
+  payload[6] = 0x05;  // cch claims five characters, the record holds three
+  auto workbook = ParseOneSheet({{kRecLabel, std::move(payload)}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("LABEL"), std::string::npos);
+  EXPECT_NE(workbook.error().message.find("out of bounds"), std::string::npos);
+}
+
 TEST(M2CellTest, DecodesBoolErrBoolean) {
   auto workbook = ParseOneSheet({{kRecBoolErr, BoolCell(0, 0, 3, true)},
                                  {kRecBoolErr, BoolCell(1, 0, 3, false)}});

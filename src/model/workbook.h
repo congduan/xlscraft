@@ -40,7 +40,8 @@ enum class SheetType {
 
 // Cell value, format-neutral. DESIGN §4 keeps the value as a variant so a
 // cell cannot hold a stale field from a previous kind. M2 batch1 produces
-// Text, Number, Bool and ErrorValue; Formula arrives in M3.
+// Text, Number, Bool and ErrorValue; batch3 adds InlineText; Formula arrives
+// in M3.
 struct Blank {};
 
 struct Number {
@@ -51,6 +52,13 @@ struct Text {
   uint32_t sst_index = 0;  // index into Workbook::sst
 };
 
+// A string carried by the cell record itself (LABEL). It stays separate from
+// Text so the shared-string table keeps its original count and order: the
+// writer emits it as an inline string instead of mutating Workbook::sst.
+struct InlineText {
+  std::string text;  // UTF-8
+};
+
 struct Bool {
   bool value = false;
 };
@@ -59,7 +67,8 @@ struct ErrorValue {
   uint8_t code = 0;  // BErr ([MS-XLS] §2.5.198.2)
 };
 
-using CellValue = std::variant<Blank, Number, Text, Bool, ErrorValue>;
+using CellValue =
+    std::variant<Blank, Number, Text, InlineText, Bool, ErrorValue>;
 
 // One cell decoded from a worksheet substream. `xf_index` is the Cell
 // structure's ixfe ([MS-XLS] §2.5.19): a zero-based index into
