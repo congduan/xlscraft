@@ -143,7 +143,8 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   `ixfe`; written as `<c r=".." s=".."/>` when ixfe is non-zero, skipped for
   the default XF
 - ✅ row/col bounds validation on all decoded cell records (BIFF8 A..IV grid)
-- ☐ merged cells
+- ✅ MERGEDCELLS (0x00E5) → `<mergeCells>` / `<mergeCell ref="A1:B2">`
+  (M2 batch 5); adjacent records accumulate, ranges keep record order
 - ☐ FORMULA + RPN (M3)
 - ☐ shared/array formulas (M3)
 

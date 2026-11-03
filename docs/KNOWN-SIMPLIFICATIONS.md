@@ -222,3 +222,28 @@ the BIFF8 range" rather than producing an out-of-range `ht`.
 **Plan:** permanent robustness rule; widen only if a real producer writes
 such values.
 
+## Merged cells (M2 batch 5, 2026-11-03)
+
+### Overlapping merge ranges are written verbatim
+
+`MergeCells` ([MS-XLS] §2.4.168) requires the ranges in one record not to
+overlap, but the parser does not cross-check them: every `Ref8` (§2.5.208)
+accumulates in record order and the writer emits one `<mergeCell>` per range.
+Overlap detection would need a per-sheet cell grid and would reject files a
+consumer may still open; a conforming producer never emits overlaps.
+
+**Plan:** revisit if a corpus contains overlaps that must be rejected.
+
+### A MergeCells record is capped at 1026 ranges
+
+`cmcs` MUST be less than or equal to 1026 (§2.4.168): larger merge sets
+arrive as adjacent records, which the parser accumulates. A single record
+claiming more than 1026 ranges is rejected with "MERGEDCELLS range count
+exceeds 1026" rather than trusting a corrupt count. Inverted
+`rwFirst`/`rwLast` or `colFirst`/`colLast` (§2.5.208) are rejected as well,
+and a column endpoint outside the BIFF8 A..IV grid fails even though `Colx`
+reserves `0x00FF` for "all columns". A whole-row range (`rwFirst` 0,
+`rwLast` 0xFFFF) is preserved and written as e.g. `A1:IV65536`.
+
+**Plan:** permanent robustness rule.
+

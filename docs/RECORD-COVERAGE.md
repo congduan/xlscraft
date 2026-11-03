@@ -82,6 +82,15 @@ Every implemented record has a `kRecXxx` constant in
 | DefaultRowHeight — `fDyZero` → `zeroHeight`, `fUnsynced` → `customHeight` | 0x0225 | §2.4.87 | ✅ | `DefaultRowHeightZeroHeightKeepsUnhiddenHeight`, `WritesZeroHeightAndCustomDefault` |
 | Geometry records support rows without cells | — | ECMA-376 §18.3.1.73 | ✅ | `WritesHiddenRowWithoutCells` |
 
+## Merged cells (M2 batch 5)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| MergeCells — `cmcs` + `Ref8` array | 0x00E5 | §2.4.168 | ✅ | `M2MergedTest.DecodesMergedCells` |
+| Ref8 — `rwFirst` / `rwLast` / `colFirst` / `colLast` (inclusive) | — | §2.5.208 | ✅ | `DecodesMergedCells`, `AccumulatesAdjacentMergeRecords` |
+| Adjacent MergeCells records accumulate | 0x00E5 | §2.4.168 | ✅ | `AccumulatesAdjacentMergeRecords` |
+| `<mergeCells count><mergeCell ref="A1:B2">` after `sheetData` | — | ECMA-376 §18.3.1.55 | ✅ | `WritesMergeCellsAfterSheetData`, `WritesMultipleMergeRanges`, `ConvertsMergedWorkbookEndToEnd` |
+
 ## Styles (M2 batch 2)
 
 | Record / feature | Id | Spec | Status | Test / notes |
@@ -112,7 +121,8 @@ workbook carries style records. M2 batch 3 adds `t="inlineStr"` cells for
 `Label` and empty `<c r=".." s=".."/>` placeholders for styled `Blank`/
 `MulBlank` records. M2 batch 4 adds `sheetFormatPr`, `<cols>` and row
 attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
-`DefColWidth` and `DefaultRowHeight`.
+`DefColWidth` and `DefaultRowHeight`. M2 batch 5 adds `<mergeCells>` /
+`<mergeCell ref>` after `<sheetData>` from `MergeCells`.
 
 ## Robustness cases
 
@@ -152,6 +162,8 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | DefColWidth too short / width out of range / duplicate | `M2LayoutTest.DefColWidthTooShortIsError`, `DefColWidthOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
 | DefaultRowHeight too short / height out of range / duplicate | `M2LayoutTest.DefaultRowHeightTooShortIsError`, `DefaultRowHeightOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
 | ColInfo / Row ixfe outside the XF collection | `M2LayoutTest.ColumnInfoXfIndexOutOfRangeIsError`, `RowXfIndexOutOfRangeIsError` |
+| MergeCells too short / truncated Ref8 array / inverted range / column outside A..IV / `cmcs` > 1026 | `M2MergedTest.MergeCellsTooShortIsError`, `MergeCellsTruncatedRangeArrayIsError`, `MergeCellsInvertedRowRangeIsError`, `MergeCellsInvertedColumnRangeIsError`, `MergeCellsColumnOutsideGridIsError`, `MergeCellsRangeCountAboveLimitIsError` |
+| Inverted merge range in the IR (writer) | `M2MergedTest.RejectsInvertedMergeRangeInTheIr` |
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
 | All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
