@@ -109,7 +109,7 @@ constexpr size_t kColInfoFlagsOffset = 8;
 constexpr uint16_t kColInfoHiddenFlag = 0x0001;
 constexpr uint16_t kColInfoUserSetFlag = 0x0002;
 
-// Row ([MS-XLS] §2.4.312): rw through unused1 (12 bytes), the option byte,
+// Row ([MS-XLS] §2.4.221): rw through unused1 (12 bytes), the option byte,
 // reserved3 (1 byte, MUST be 1), then ixfe_val and the border flags.
 constexpr size_t kRowSize = 16;
 constexpr size_t kRowIndexOffset = 0;
@@ -377,7 +377,7 @@ std::expected<model::ColumnInfo, Error> ParseColInfo(const Record& rec) {
   return column;
 }
 
-// Row ([MS-XLS] §2.4.312): the row's height and visibility. colMic/colMac
+// Row ([MS-XLS] §2.4.221): the row's height and visibility. colMic/colMac
 // delimit the populated columns and have no SpreadsheetML counterpart; they
 // are validated but not stored. ixfe_val is undefined unless fGhostDirty is
 // set, so an unformatted row always reports index 0.

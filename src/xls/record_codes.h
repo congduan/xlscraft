@@ -42,7 +42,7 @@ inline constexpr uint16_t kRecFormat = 0x041E;       // §2.4.166 Format
 inline constexpr uint16_t kRecXf = 0x00E0;           // §2.4.173 XF
 inline constexpr uint16_t kRecDefColWidth = 0x0055;  // §2.4.89 DefColWidth
 inline constexpr uint16_t kRecColInfo = 0x007D;      // §2.4.53 ColInfo
-inline constexpr uint16_t kRecRow = 0x0208;          // §2.4.312 Row
+inline constexpr uint16_t kRecRow = 0x0208;          // §2.4.221 Row
 inline constexpr uint16_t kRecDefaultRowHeight = 0x0225;  // §2.4.87
 inline constexpr uint16_t kRecMergeCells = 0x00E5;  // §2.4.168 MergeCells
 

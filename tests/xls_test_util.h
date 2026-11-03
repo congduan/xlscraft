@@ -337,7 +337,7 @@ inline Bytes ColInfoPayload(uint16_t col_first, uint16_t col_last,
   return payload;
 }
 
-// Row ([MS-XLS] §2.4.312): rw, colMic, colMac, miyRw, reserved1, unused1,
+// Row ([MS-XLS] §2.4.221): rw, colMic, colMac, miyRw, reserved1, unused1,
 // the option byte, reserved3 (MUST be 1), then ixfe_val and the border bits.
 inline Bytes RowPayload(uint16_t row, uint16_t height_twips, uint16_t ixfe,
                         uint8_t option_flags = 0, uint16_t col_mic = 0,

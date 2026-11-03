@@ -171,17 +171,18 @@ default cell format lives at index 15; index 0 is reserved by the spec, not
 
 ### Column widths assume a fixed 7-pixel maximum digit width
 
-`ColInfo.coldx` is in 1/256th of a character width ([MS-XLS] §2.4.53). The
-writer converts it to SpreadsheetML's `<col width>`, which counts the 5-pixel
-cell padding (4 px margin + 1 px gridline, ECMA-376 §18.3.1.13):
-`width = chars + 5 / MDW`. BIFF8 ColInfo carries no font metrics, so MDW is
-fixed at 7 px (Calibri 11, the Normal font of a fresh workbook) instead of
-being computed from the workbook's actual Normal font. Widths are emitted with
-8 decimals, enough to keep the 1/256-character resolution. `customWidth` is
-written only from `fUserSet`; Excel may also set it after a best-fit
-calculation, which is not mirrored.
+`ColInfo.coldx` is in 1/256th of a character width ([MS-XLS] §2.4.53). That
+value already includes the 5-pixel cell padding: Excel computes the stored
+width as `visible_chars * MDW + 5` pixels (4 px margin + 1 px gridline,
+ECMA-376 §18.3.1.13) before writing coldx, and SpreadsheetML `<col width>`
+carries the same value expressed in character units. The writer therefore
+emits `coldx / 256` verbatim. BIFF8 ColInfo carries no font metrics, so MDW
+matters only when recomputing widths, which the converter never does. Widths
+are emitted with 8 decimals, enough to keep the 1/256-character resolution.
+`customWidth` is written only from `fUserSet`; Excel may also set it after a
+best-fit calculation, which is not mirrored.
 
-`Row.miyRw` and `DefaultRowHeight` are in twips (§2.4.312, §2.4.87) and
+`Row.miyRw` and `DefaultRowHeight` are in twips (§2.4.221, §2.4.87) and
 divided by 20 for `ht` and `defaultRowHeight`. An automatic row height is
 written as `ht` when it differs from `DefaultRowHeight` even though
 `fUnsynced` is clear; `customHeight` still follows `fUnsynced`.
@@ -197,7 +198,7 @@ and a non-zero index must reference a cell XF (`fStyle` 0), never a style XF
 `<row s customFormat>` are M4 scope, so column defaults and row formats do not
 survive conversion yet. `fBestFit`, `fPhonetic`, outline level and collapsed
 state are not modelled. A row's `ixfe_val` is only read when `fGhostDirty` is
-set, as §2.4.312 requires.
+set, as §2.4.221 requires.
 
 **Plan:** M4 writes the geometry styles through the style model.
 

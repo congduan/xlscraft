@@ -46,7 +46,7 @@ using xlsx::test::Part;
 constexpr uint16_t kColHidden = 0x0001;
 constexpr uint16_t kColUserSet = 0x0002;
 
-// Row option byte ([MS-XLS] §2.4.312).
+// Row option byte ([MS-XLS] §2.4.221).
 constexpr uint8_t kRowHidden = 0x20;
 constexpr uint8_t kRowCustomHeight = 0x40;
 constexpr uint8_t kRowFormatted = 0x80;
@@ -135,7 +135,7 @@ TEST(M2LayoutTest, DecodesHiddenRow) {
 }
 
 TEST(M2LayoutTest, IgnoresRowXfWhenNotFormatted) {
-  // Row.ixfe_val is undefined unless fGhostDirty is set ([MS-XLS] §2.4.312),
+  // Row.ixfe_val is undefined unless fGhostDirty is set ([MS-XLS] §2.4.221),
   // so a stale index must not fail the workbook even when XFs exist.
   Bytes globals;
   Rec(globals, kRecXf, XfPayload(0, 0));
@@ -337,17 +337,16 @@ TEST(M2LayoutTest, WritesColumnWidthAndFlags) {
   workbook.sheets[0].columns.push_back(column);
 
   const std::string sheet = SheetXml(workbook);
-  EXPECT_NE(sheet.find("<cols><col min=\"1\" max=\"3\" width=\"10.71428571\" "
+  EXPECT_NE(sheet.find("<cols><col min=\"1\" max=\"3\" width=\"10.00000000\" "
                        "customWidth=\"1\"/></cols>"),
             std::string::npos)
       << sheet;
 }
 
-TEST(M2LayoutTest, WritesColumnWidthIncludesCellPadding) {
-  // SpreadsheetML width counts the 5-pixel cell padding (4 margin + 1
-  // gridline) in addition to the BIFF8 character count. With the Normal
-  // font's maximum digit width fixed at 7 px, 10 characters become
-  // 10 + 5/7.
+TEST(M2LayoutTest, WritesColumnWidthAsStoredColdx) {
+  // coldx already includes the 5-pixel cell padding: Excel computes it as
+  // visible_chars * MDW + 5 px before storing. SpreadsheetML <width> carries
+  // the same character-unit value, so no padding is added on conversion.
   model::Workbook workbook = OneCellWorkbook();
   model::ColumnInfo column;
   column.first = 0;
@@ -362,7 +361,7 @@ TEST(M2LayoutTest, WritesColumnWidthIncludesCellPadding) {
   const size_t end = sheet.find('"', begin);
   ASSERT_NE(end, std::string::npos) << sheet;
   const double width = std::stod(sheet.substr(begin, end - begin));
-  EXPECT_NEAR(width, 10.0 + 5.0 / 7.0, 1e-8) << sheet;
+  EXPECT_NEAR(width, 10.0, 1e-8) << sheet;
 }
 
 TEST(M2LayoutTest, WritesHiddenColumn) {
@@ -375,7 +374,7 @@ TEST(M2LayoutTest, WritesHiddenColumn) {
   workbook.sheets[0].columns.push_back(column);
 
   const std::string sheet = SheetXml(workbook);
-  EXPECT_NE(sheet.find("<col min=\"5\" max=\"5\" width=\"2.71428571\" "
+  EXPECT_NE(sheet.find("<col min=\"5\" max=\"5\" width=\"2.00000000\" "
                        "hidden=\"1\"/>"),
             std::string::npos)
       << sheet;
@@ -527,7 +526,7 @@ TEST(M2LayoutTest, ConvertsLayoutWorkbookEndToEnd) {
   const std::string sheet = SheetXml(*workbook);
   EXPECT_NE(sheet.find("<sheetFormatPr defaultColWidth=\"8\" "
                        "defaultRowHeight=\"15\"/><cols><col min=\"1\" "
-                       "max=\"2\" width=\"10.71428571\" customWidth=\"1\"/>"
+                       "max=\"2\" width=\"10.00000000\" customWidth=\"1\"/>"
                        "</cols><sheetData><row r=\"1\" ht=\"16.5\" "
                        "customHeight=\"1\"><c r=\"A1\"><v>3.5</v></c></row>"
                        "</sheetData>"),

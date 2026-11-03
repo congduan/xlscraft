@@ -78,14 +78,11 @@ constexpr std::string_view kRelationshipsContentType =
 // not whole archives (docs/DESIGN.md §8).
 constexpr MZ_TIME_T kZipTimestamp = 315532800;  // 1980-01-01T00:00:00Z
 
-// SpreadsheetML column width counts the 5-pixel cell padding (4 px margin +
-// 1 px gridline) on top of the BIFF8 character count: pixels = chars * MDW +
-// 5, so width = chars + 5 / MDW (ECMA-376 §18.3.1.13). BIFF8 has no font
-// metrics in ColInfo, and a fresh workbook's Normal font is Calibri 11 with a
-// maximum digit width of 7 px. The fixed value is a documented simplification
-// (docs/KNOWN-SIMPLIFICATIONS.md); M4 can derive MDW from the Normal font.
-constexpr double kNormalMaxDigitWidthPx = 7.0;
-constexpr double kCellPaddingPx = 5.0;
+// BIFF8 ColInfo carries no font metrics, and a fresh workbook's Normal font
+// is Calibri 11 with a maximum digit width of 7 px. That MDW matters only
+// when recomputing widths from character counts, which the converter never
+// does (coldx already includes the 5-pixel cell padding, see KNOWN-
+// SIMPLIFICATIONS.md). M4 can derive MDW from the Normal font if ever needed.
 constexpr int kColumnWidthDecimals = 8;
 
 struct Part {
@@ -370,13 +367,14 @@ std::string FormatPoints(uint16_t twips) {
   return std::format("{}", static_cast<double>(twips) / 20.0);
 }
 
-// coldx is in 1/256th of a character width ([MS-XLS] §2.4.53). SpreadsheetML
-// adds the 5-pixel cell padding to that character count, so the width is
-// chars + 5 / MDW rather than a plain division by 256.
+// coldx is in 1/256th of a character width ([MS-XLS] §2.4.53). That width
+// already includes the 5-pixel cell padding: it is computed in Excel as
+// visible_chars * MDW + 5 pixels, stored, and SpreadsheetML <width> carries
+// the same value expressed in character units. The padding must therefore not
+// be added again on conversion.
 std::string FormatColumnWidth(uint16_t width_256) {
   const double chars = static_cast<double>(width_256) / 256.0;
-  return std::format("{:.{}f}", chars + kCellPaddingPx / kNormalMaxDigitWidthPx,
-                     kColumnWidthDecimals);
+  return std::format("{:.{}f}", chars, kColumnWidthDecimals);
 }
 
 void AppendFont(pugi::xml_node fonts, const model::Font& font) {

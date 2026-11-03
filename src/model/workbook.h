@@ -142,7 +142,7 @@ struct ColumnInfo {
   bool user_set = false;   // fUserSet: width differs from DefColWidth
 };
 
-// Row ([MS-XLS] §2.4.312): height and visibility of one row. `height_twips`
+// Row ([MS-XLS] §2.4.221): height and visibility of one row. `height_twips`
 // is miyRw; the writer converts it to points.
 struct RowInfo {
   uint16_t row = 0;            // rw, zero-based
