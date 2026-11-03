@@ -169,19 +169,25 @@ default cell format lives at index 15; index 0 is reserved by the spec, not
 
 ## Column and row geometry (M2 batch 4, 2026-11-03)
 
-### Widths and heights need no metric normalization
+### Column widths assume a fixed 7-pixel maximum digit width
 
-`ColInfo.coldx` is in 1/256th of a character width ([MS-XLS] §2.4.53) and is
-divided by 256 to produce `<col width>`; `Row.miyRw` and `DefaultRowHeight`
-are in twips (§2.4.312, §2.4.87) and divided by 20 for `ht` and
-`defaultRowHeight`. No pixel rounding or maximum-digit-width adjustment is
-applied: the BIFF8 field already stores the width Excel computed, and both
-formats use the same character-width unit. `customWidth` is written only from
-`fUserSet`; Excel may also set it after a best-fit calculation, which is not
-mirrored.
+`ColInfo.coldx` is in 1/256th of a character width ([MS-XLS] §2.4.53). The
+writer converts it to SpreadsheetML's `<col width>`, which counts the 5-pixel
+cell padding (4 px margin + 1 px gridline, ECMA-376 §18.3.1.13):
+`width = chars + 5 / MDW`. BIFF8 ColInfo carries no font metrics, so MDW is
+fixed at 7 px (Calibri 11, the Normal font of a fresh workbook) instead of
+being computed from the workbook's actual Normal font. Widths are emitted with
+8 decimals, enough to keep the 1/256-character resolution. `customWidth` is
+written only from `fUserSet`; Excel may also set it after a best-fit
+calculation, which is not mirrored.
 
-**Plan:** permanent; revisit only if a corpus shows a producer whose `coldx`
-needs recomputation.
+`Row.miyRw` and `DefaultRowHeight` are in twips (§2.4.312, §2.4.87) and
+divided by 20 for `ht` and `defaultRowHeight`. An automatic row height is
+written as `ht` when it differs from `DefaultRowHeight` even though
+`fUnsynced` is clear; `customHeight` still follows `fUnsynced`.
+
+**Plan:** M4 derives MDW from the workbook's Normal font; the height mapping
+is permanent.
 
 ### Column and row XF styles are parsed but not written
 

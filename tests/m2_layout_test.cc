@@ -337,10 +337,32 @@ TEST(M2LayoutTest, WritesColumnWidthAndFlags) {
   workbook.sheets[0].columns.push_back(column);
 
   const std::string sheet = SheetXml(workbook);
-  EXPECT_NE(sheet.find("<cols><col min=\"1\" max=\"3\" width=\"10\" "
+  EXPECT_NE(sheet.find("<cols><col min=\"1\" max=\"3\" width=\"10.71428571\" "
                        "customWidth=\"1\"/></cols>"),
             std::string::npos)
       << sheet;
+}
+
+TEST(M2LayoutTest, WritesColumnWidthIncludesCellPadding) {
+  // SpreadsheetML width counts the 5-pixel cell padding (4 margin + 1
+  // gridline) in addition to the BIFF8 character count. With the Normal
+  // font's maximum digit width fixed at 7 px, 10 characters become
+  // 10 + 5/7.
+  model::Workbook workbook = OneCellWorkbook();
+  model::ColumnInfo column;
+  column.first = 0;
+  column.last = 0;
+  column.width_256 = 2560;
+  workbook.sheets[0].columns.push_back(column);
+
+  const std::string sheet = SheetXml(workbook);
+  const size_t at = sheet.find("width=\"");
+  ASSERT_NE(at, std::string::npos) << sheet;
+  const size_t begin = at + 7;
+  const size_t end = sheet.find('"', begin);
+  ASSERT_NE(end, std::string::npos) << sheet;
+  const double width = std::stod(sheet.substr(begin, end - begin));
+  EXPECT_NEAR(width, 10.0 + 5.0 / 7.0, 1e-8) << sheet;
 }
 
 TEST(M2LayoutTest, WritesHiddenColumn) {
@@ -353,7 +375,8 @@ TEST(M2LayoutTest, WritesHiddenColumn) {
   workbook.sheets[0].columns.push_back(column);
 
   const std::string sheet = SheetXml(workbook);
-  EXPECT_NE(sheet.find("<col min=\"5\" max=\"5\" width=\"2\" hidden=\"1\"/>"),
+  EXPECT_NE(sheet.find("<col min=\"5\" max=\"5\" width=\"2.71428571\" "
+                       "hidden=\"1\"/>"),
             std::string::npos)
       << sheet;
 }
@@ -504,8 +527,8 @@ TEST(M2LayoutTest, ConvertsLayoutWorkbookEndToEnd) {
   const std::string sheet = SheetXml(*workbook);
   EXPECT_NE(sheet.find("<sheetFormatPr defaultColWidth=\"8\" "
                        "defaultRowHeight=\"15\"/><cols><col min=\"1\" "
-                       "max=\"2\" width=\"10\" customWidth=\"1\"/></cols>"
-                       "<sheetData><row r=\"1\" ht=\"16.5\" "
+                       "max=\"2\" width=\"10.71428571\" customWidth=\"1\"/>"
+                       "</cols><sheetData><row r=\"1\" ht=\"16.5\" "
                        "customHeight=\"1\"><c r=\"A1\"><v>3.5</v></c></row>"
                        "</sheetData>"),
             std::string::npos)

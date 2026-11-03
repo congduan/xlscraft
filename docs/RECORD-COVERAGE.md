@@ -72,7 +72,7 @@ Every implemented record has a `kRecXxx` constant in
 | --- | --- | --- | --- | --- |
 | ColInfo — `colFirst` / `colLast` / `coldx` / `ixfe` | 0x007D | §2.4.53 | ✅ | `M2LayoutTest.DecodesColumnInfo` |
 | ColInfo — `fHidden` / `fUserSet` → `hidden` / `customWidth` | 0x007D | §2.4.53 | ✅ | `DecodesColumnInfo`, `WritesColumnWidthAndFlags`, `WritesHiddenColumn` |
-| `<col min max width>` (1/256 character units) | — | ECMA-376 §18.3.1.13 | ✅ | `WritesColumnWidthAndFlags`, `ConvertsLayoutWorkbookEndToEnd` |
+| `<col min max width>` (1/256 character units + 5 px padding, MDW 7) | — | ECMA-376 §18.3.1.13 | ✅ | `WritesColumnWidthIncludesCellPadding`, `WritesColumnWidthAndFlags`, `ConvertsLayoutWorkbookEndToEnd` |
 | Row — `rw` / `miyRw` / `ixfe_val` | 0x0208 | §2.4.312 | ✅ | `M2LayoutTest.DecodesRowHeightAndFlags` |
 | Row — `fUnsynced` → `customHeight`, `fDyZero` → `hidden` | 0x0208 | §2.4.312 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
 | Row — `ixfe_val` ignored unless `fGhostDirty` | 0x0208 | §2.4.312 | ✅ | `IgnoresRowXfWhenNotFormatted` |

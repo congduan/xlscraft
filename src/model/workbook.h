@@ -130,9 +130,9 @@ struct Styles {
 };
 
 // ColInfo ([MS-XLS] §2.4.53): formatting for a range of columns. `width_256`
-// is the record's coldx in 1/256th of a character width, the same unit as
-// SpreadsheetML's <col width>, so the writer divides by 256 without a metric
-// conversion.
+// is the record's coldx in 1/256th of a character width; the writer divides
+// by 256 and adds SpreadsheetML's 5-pixel cell padding before emitting
+// <col width>.
 struct ColumnInfo {
   uint16_t first = 0;      // colFirst, zero-based
   uint16_t last = 0;       // colLast, zero-based

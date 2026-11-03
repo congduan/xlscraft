@@ -352,9 +352,9 @@ std::expected<model::Cell, Error> ParseBoolErr(const Record& rec) {
   return cell;
 }
 
-// ColInfo ([MS-XLS] §2.4.53): a formatted column range. coldx is already in
-// 1/256th of a character width, the unit SpreadsheetML expects, so it is kept
-// verbatim in the IR.
+// ColInfo ([MS-XLS] §2.4.53): a formatted column range. coldx is in 1/256th
+// of a character width; the writer adds SpreadsheetML's cell padding when it
+// emits <col width>.
 std::expected<model::ColumnInfo, Error> ParseColInfo(const Record& rec) {
   if (rec.data.size() < kColInfoSize) {
     return std::unexpected(Error{"COLINFO record too short"});
