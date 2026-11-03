@@ -104,6 +104,16 @@ TEST(M2MergedTest, AccumulatesAdjacentMergeRecords) {
   EXPECT_EQ(merges[2].col_first, 0);
 }
 
+TEST(M2MergedTest, MergeCellsOverlappingRangesIsError) {
+  // [MS-XLS] §2.4.168 requires the Ref8 ranges in one record not to overlap.
+  auto workbook = ParseOneSheet(
+      {{kRecMergeCells, MergeCellsPayload({{0, 1, 0, 1}, {1, 2, 1, 2}})}});
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("MERGEDCELLS ranges overlap"),
+            std::string::npos)
+      << workbook.error().message;
+}
+
 TEST(M2MergedTest, WritesMergeCellsAfterSheetData) {
   model::Workbook workbook = OneCellWorkbook();
   workbook.sheets[0].merges.push_back(Range(0, 1, 0, 1));

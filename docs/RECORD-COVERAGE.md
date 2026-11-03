@@ -88,6 +88,7 @@ Every implemented record has a `kRecXxx` constant in
 | --- | --- | --- | --- | --- |
 | MergeCells — `cmcs` + `Ref8` array | 0x00E5 | §2.4.168 | ✅ | `M2MergedTest.DecodesMergedCells` |
 | Ref8 — `rwFirst` / `rwLast` / `colFirst` / `colLast` (inclusive) | — | §2.5.208 | ✅ | `DecodesMergedCells`, `AccumulatesAdjacentMergeRecords` |
+| Ref8 ranges in one record must not overlap | — | §2.4.168 | ✅ | `MergeCellsOverlappingRangesIsError` |
 | Adjacent MergeCells records accumulate | 0x00E5 | §2.4.168 | ✅ | `AccumulatesAdjacentMergeRecords` |
 | `<mergeCells count><mergeCell ref="A1:B2">` after `sheetData` | — | ECMA-376 §18.3.1.55 | ✅ | `WritesMergeCellsAfterSheetData`, `WritesMultipleMergeRanges`, `ConvertsMergedWorkbookEndToEnd` |
 
@@ -162,7 +163,7 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | DefColWidth too short / width out of range / duplicate | `M2LayoutTest.DefColWidthTooShortIsError`, `DefColWidthOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
 | DefaultRowHeight too short / height out of range / duplicate | `M2LayoutTest.DefaultRowHeightTooShortIsError`, `DefaultRowHeightOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
 | ColInfo / Row ixfe outside the XF collection or pointing at a style XF | `M2LayoutTest.ColumnInfoXfIndexOutOfRangeIsError`, `RowXfIndexOutOfRangeIsError`, `ColumnInfoXfIndexReferencingStyleXfIsError`, `RowXfIndexReferencingStyleXfIsError` |
-| MergeCells too short / truncated Ref8 array / inverted range / column outside A..IV / `cmcs` > 1026 | `M2MergedTest.MergeCellsTooShortIsError`, `MergeCellsTruncatedRangeArrayIsError`, `MergeCellsInvertedRowRangeIsError`, `MergeCellsInvertedColumnRangeIsError`, `MergeCellsColumnOutsideGridIsError`, `MergeCellsRangeCountAboveLimitIsError` |
+| MergeCells too short / truncated Ref8 array / inverted range / overlapping ranges / column outside A..IV / `cmcs` > 1026 | `M2MergedTest.MergeCellsTooShortIsError`, `MergeCellsTruncatedRangeArrayIsError`, `MergeCellsInvertedRowRangeIsError`, `MergeCellsInvertedColumnRangeIsError`, `MergeCellsOverlappingRangesIsError`, `MergeCellsColumnOutsideGridIsError`, `MergeCellsRangeCountAboveLimitIsError` |
 | Inverted merge range in the IR (writer) | `M2MergedTest.RejectsInvertedMergeRangeInTheIr` |
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
 | All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |

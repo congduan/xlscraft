@@ -232,15 +232,17 @@ such values.
 
 ## Merged cells (M2 batch 5, 2026-11-03)
 
-### Overlapping merge ranges are written verbatim
+### Merge overlaps are rejected within a record, not across records
 
-`MergeCells` ([MS-XLS] §2.4.168) requires the ranges in one record not to
-overlap, but the parser does not cross-check them: every `Ref8` (§2.5.208)
-accumulates in record order and the writer emits one `<mergeCell>` per range.
-Overlap detection would need a per-sheet cell grid and would reject files a
-consumer may still open; a conforming producer never emits overlaps.
+`MergeCells` ([MS-XLS] §2.4.168) requires the ranges in one record to be
+pairwise disjoint; the parser rejects an overlap with "MERGEDCELLS ranges
+overlap". Excel splits a merge set larger than 1026 ranges across adjacent
+records, and those records are accumulated without a cross-record check, so
+an overlap spanning a record boundary still reaches the writer verbatim.
+Detection uses interval intersection on both axes and needs no cell grid.
 
-**Plan:** revisit if a corpus contains overlaps that must be rejected.
+**Plan:** revisit if a corpus contains cross-record overlaps that must be
+rejected.
 
 ### A MergeCells record is capped at 1026 ranges
 

@@ -14,6 +14,7 @@
 
 #include "xls/sheet_parser.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -443,6 +444,13 @@ std::expected<uint16_t, Error> ParseDefColWidth(const Record& rec) {
   return width;
 }
 
+// Two Ref8 ranges overlap when both their row and column intervals
+// intersect; ranges that only share an edge are disjoint.
+bool RangesOverlap(const model::MergeRange& a, const model::MergeRange& b) {
+  return a.row_first <= b.row_last && b.row_first <= a.row_last &&
+         a.col_first <= b.col_last && b.col_first <= a.col_last;
+}
+
 // MergeCells ([MS-XLS] §2.4.168): cmcs specifies how many Ref8 ranges
 // follow; trailing bytes after the array are ignored like the other
 // fixed-layout records. Excel splits a merge set larger than 1026 ranges
@@ -481,6 +489,15 @@ std::expected<std::vector<model::MergeRange>, Error> ParseMergeCells(
     if (range.col_first > kMaxCol || range.col_last > kMaxCol) {
       return std::unexpected(
           Error{"MERGEDCELLS column is outside the BIFF8 grid"});
+    }
+    // §2.4.168 requires the ranges in one record to be pairwise disjoint.
+    // Adjacent records are accumulated without a cross-record check.
+    const bool overlaps = std::any_of(ranges.begin(), ranges.end(),
+                                      [&range](const model::MergeRange& other) {
+                                        return RangesOverlap(range, other);
+                                      });
+    if (overlaps) {
+      return std::unexpected(Error{"MERGEDCELLS ranges overlap"});
     }
     ranges.push_back(range);
   }
