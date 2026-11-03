@@ -321,6 +321,56 @@ inline Bytes FontPayload(std::string_view name, uint16_t height_twips = 200,
   return payload;
 }
 
+// ColInfo ([MS-XLS] §2.4.53): colFirst, colLast, coldx (1/256 character
+// width), ixfe, grbit, then the trailing unused word.
+inline Bytes ColInfoPayload(uint16_t col_first, uint16_t col_last,
+                            uint16_t width_256, uint16_t ixfe,
+                            uint16_t grbit = 0) {
+  Bytes payload;
+  Put16(payload, col_first);
+  Put16(payload, col_last);
+  Put16(payload, width_256);
+  Put16(payload, ixfe);
+  Put16(payload, grbit);
+  Put16(payload, 0);
+  return payload;
+}
+
+// Row ([MS-XLS] §2.4.312): rw, colMic, colMac, miyRw, reserved1, unused1,
+// the option byte, reserved3 (MUST be 1), then ixfe_val and the border bits.
+inline Bytes RowPayload(uint16_t row, uint16_t height_twips, uint16_t ixfe,
+                        uint8_t option_flags = 0, uint16_t col_mic = 0,
+                        uint16_t col_mac = 1) {
+  Bytes payload;
+  Put16(payload, row);
+  Put16(payload, col_mic);
+  Put16(payload, col_mac);
+  Put16(payload, height_twips);
+  Put16(payload, 0);  // reserved1
+  Put16(payload, 0);  // unused1
+  payload.push_back(option_flags);
+  payload.push_back(0x01);  // reserved3
+  Put16(payload, static_cast<uint16_t>(ixfe & 0x0FFF));
+  return payload;
+}
+
+// DefColWidth ([MS-XLS] §2.4.89): the default width in characters.
+inline Bytes DefColWidthPayload(uint16_t width) {
+  Bytes payload;
+  Put16(payload, width);
+  return payload;
+}
+
+// DefaultRowHeight ([MS-XLS] §2.4.87): grbit (fUnsynced, fDyZero, ...) then
+// the default height in twips.
+inline Bytes DefaultRowHeightPayload(uint16_t height_twips,
+                                     uint16_t grbit = 0) {
+  Bytes payload;
+  Put16(payload, grbit);
+  Put16(payload, height_twips);
+  return payload;
+}
+
 // SST payload with compressed strings; counts equal the number of strings.
 inline Bytes Sst(std::initializer_list<std::string_view> strings) {
   Bytes payload;

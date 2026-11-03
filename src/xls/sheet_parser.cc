@@ -96,6 +96,48 @@ constexpr int64_t kTwoTo32 = 0x100000000LL;
 // BIFF8 grid limit: columns A..IV (256 columns). Rows fit the u16 field.
 constexpr uint16_t kMaxCol = 255;
 
+// ColInfo ([MS-XLS] §2.4.53): colFirst (2), colLast (2), coldx (2), ixfe (2),
+// grbit (2), unused2 (2). The grbit bits used here are fHidden and fUserSet;
+// outline level, best fit and phonetic flags are M4 scope.
+constexpr size_t kColInfoSize = 12;
+constexpr size_t kColInfoFirstOffset = 0;
+constexpr size_t kColInfoLastOffset = 2;
+constexpr size_t kColInfoWidthOffset = 4;
+constexpr size_t kColInfoXfOffset = 6;
+constexpr size_t kColInfoFlagsOffset = 8;
+constexpr uint16_t kColInfoHiddenFlag = 0x0001;
+constexpr uint16_t kColInfoUserSetFlag = 0x0002;
+
+// Row ([MS-XLS] §2.4.312): rw through unused1 (12 bytes), the option byte,
+// reserved3 (1 byte, MUST be 1), then ixfe_val and the border flags.
+constexpr size_t kRowSize = 16;
+constexpr size_t kRowIndexOffset = 0;
+constexpr size_t kRowColMicOffset = 2;
+constexpr size_t kRowColMacOffset = 4;
+constexpr size_t kRowHeightOffset = 6;
+constexpr size_t kRowOptionOffset = 12;
+constexpr size_t kRowXfOffset = 14;
+constexpr uint8_t kRowHiddenFlag = 0x20;
+constexpr uint8_t kRowCustomHeightFlag = 0x40;
+constexpr uint8_t kRowFormattedFlag = 0x80;
+constexpr uint16_t kRowXfMask = 0x0FFF;
+constexpr uint16_t kRowMinHeight = 2;
+constexpr uint16_t kRowMaxHeight = 8192;
+constexpr uint16_t kRowMaxColMic = 255;
+constexpr uint16_t kRowMaxColMac = 256;
+
+// DefaultRowHeight ([MS-XLS] §2.4.87): grbit (2), miyRw (2).
+constexpr size_t kDefaultRowHeightSize = 4;
+constexpr size_t kDefaultRowHeightFlagsOffset = 0;
+constexpr size_t kDefaultRowHeightHeightOffset = 2;
+constexpr uint16_t kDefaultRowCustomHeightFlag = 0x0001;
+constexpr uint16_t kDefaultRowZeroHeightFlag = 0x0002;
+constexpr uint16_t kDefaultRowMaxHeight = 8179;
+
+// DefColWidth ([MS-XLS] §2.4.89): cchdefColWidth (2).
+constexpr size_t kDefColWidthSize = 2;
+constexpr uint16_t kDefColWidthMax = 255;
+
 std::expected<model::Cell, Error> ReadCellHeader(Bytes data, size_t minimum,
                                                  const char* record_name) {
   if (data.size() < minimum) {
@@ -297,8 +339,97 @@ std::expected<model::Cell, Error> ParseBoolErr(const Record& rec) {
   return cell;
 }
 
-// Appends the cells carried by one record; records this batch does not decode
-// contribute nothing.
+// ColInfo ([MS-XLS] §2.4.53): a formatted column range. coldx is already in
+// 1/256th of a character width, the unit SpreadsheetML expects, so it is kept
+// verbatim in the IR.
+std::expected<model::ColumnInfo, Error> ParseColInfo(const Record& rec) {
+  if (rec.data.size() < kColInfoSize) {
+    return std::unexpected(Error{"COLINFO record too short"});
+  }
+  model::ColumnInfo column;
+  column.first = base::U16(rec.data, kColInfoFirstOffset);
+  column.last = base::U16(rec.data, kColInfoLastOffset);
+  if (column.first > kMaxCol || column.last > kMaxCol) {
+    return std::unexpected(Error{"COLINFO column is outside the BIFF8 grid"});
+  }
+  if (column.last < column.first) {
+    return std::unexpected(Error{"COLINFO colLast is before colFirst"});
+  }
+  column.width_256 = base::U16(rec.data, kColInfoWidthOffset);
+  column.xf_index = base::U16(rec.data, kColInfoXfOffset);
+  const uint16_t flags = base::U16(rec.data, kColInfoFlagsOffset);
+  column.hidden = (flags & kColInfoHiddenFlag) != 0;
+  column.user_set = (flags & kColInfoUserSetFlag) != 0;
+  return column;
+}
+
+// Row ([MS-XLS] §2.4.312): the row's height and visibility. colMic/colMac
+// delimit the populated columns and have no SpreadsheetML counterpart; they
+// are validated but not stored. ixfe_val is undefined unless fGhostDirty is
+// set, so an unformatted row always reports index 0.
+std::expected<model::RowInfo, Error> ParseRow(const Record& rec) {
+  if (rec.data.size() < kRowSize) {
+    return std::unexpected(Error{"ROW record too short"});
+  }
+  const uint16_t col_mic = base::U16(rec.data, kRowColMicOffset);
+  const uint16_t col_mac = base::U16(rec.data, kRowColMacOffset);
+  if (col_mic > kRowMaxColMic || col_mac > kRowMaxColMac) {
+    return std::unexpected(Error{"ROW column range is outside the BIFF8 grid"});
+  }
+  if (col_mac < col_mic) {
+    return std::unexpected(Error{"ROW colMac is before colMic"});
+  }
+  model::RowInfo row;
+  row.row = base::U16(rec.data, kRowIndexOffset);
+  row.height_twips = base::U16(rec.data, kRowHeightOffset);
+  if (row.height_twips < kRowMinHeight || row.height_twips > kRowMaxHeight) {
+    return std::unexpected(Error{"ROW height is outside the BIFF8 range"});
+  }
+  const uint8_t options = rec.data[kRowOptionOffset];
+  row.hidden = (options & kRowHiddenFlag) != 0;
+  row.custom_height = (options & kRowCustomHeightFlag) != 0;
+  row.formatted = (options & kRowFormattedFlag) != 0;
+  row.xf_index = row.formatted
+                     ? static_cast<uint16_t>(base::U16(rec.data, kRowXfOffset) &
+                                             kRowXfMask)
+                     : 0;
+  return row;
+}
+
+// DefaultRowHeight ([MS-XLS] §2.4.87): the height of empty rows. When
+// fDyZero is set the height field is miyRwHidden, the height to restore when
+// the row is unhidden.
+std::expected<model::DefaultRowHeight, Error> ParseDefaultRowHeight(
+    const Record& rec) {
+  if (rec.data.size() < kDefaultRowHeightSize) {
+    return std::unexpected(Error{"DEFAULTROWHEIGHT record too short"});
+  }
+  const uint16_t flags = base::U16(rec.data, kDefaultRowHeightFlagsOffset);
+  model::DefaultRowHeight height;
+  height.height_twips = base::U16(rec.data, kDefaultRowHeightHeightOffset);
+  height.custom_height = (flags & kDefaultRowCustomHeightFlag) != 0;
+  height.zero_height = (flags & kDefaultRowZeroHeightFlag) != 0;
+  if ((!height.zero_height && height.height_twips == 0) ||
+      height.height_twips > kDefaultRowMaxHeight) {
+    return std::unexpected(
+        Error{"DEFAULTROWHEIGHT height is outside the BIFF8 range"});
+  }
+  return height;
+}
+
+// DefColWidth ([MS-XLS] §2.4.89): the default column width in characters.
+std::expected<uint16_t, Error> ParseDefColWidth(const Record& rec) {
+  if (rec.data.size() < kDefColWidthSize) {
+    return std::unexpected(Error{"DEFCOLWIDTH record too short"});
+  }
+  const uint16_t width = base::U16(rec.data, 0);
+  if (width > kDefColWidthMax) {
+    return std::unexpected(
+        Error{"DEFCOLWIDTH width is outside the BIFF8 range"});
+  }
+  return width;
+}
+
 std::expected<void, Error> AppendCells(const Record& rec,
                                        std::vector<model::Cell>& cells) {
   switch (rec.id) {
@@ -373,10 +504,58 @@ std::expected<void, Error> AppendCells(const Record& rec,
   }
 }
 
+// Appends one worksheet-substream record: geometry records keep record order,
+// cell records decode through AppendCells, and unmapped records contribute
+// nothing.
+std::expected<void, Error> AppendSheetRecord(const Record& rec,
+                                             SheetData& sheet) {
+  switch (rec.id) {
+    case kRecColInfo: {
+      auto column = ParseColInfo(rec);
+      if (!column) {
+        return std::unexpected(std::move(column.error()));
+      }
+      sheet.columns.push_back(*column);
+      return {};
+    }
+    case kRecRow: {
+      auto row = ParseRow(rec);
+      if (!row) {
+        return std::unexpected(std::move(row.error()));
+      }
+      sheet.rows.push_back(*row);
+      return {};
+    }
+    case kRecDefColWidth: {
+      if (sheet.default_col_width.has_value()) {
+        return std::unexpected(Error{"duplicate DEFCOLWIDTH record"});
+      }
+      auto width = ParseDefColWidth(rec);
+      if (!width) {
+        return std::unexpected(std::move(width.error()));
+      }
+      sheet.default_col_width = *width;
+      return {};
+    }
+    case kRecDefaultRowHeight: {
+      if (sheet.default_row_height.has_value()) {
+        return std::unexpected(Error{"duplicate DEFAULTROWHEIGHT record"});
+      }
+      auto height = ParseDefaultRowHeight(rec);
+      if (!height) {
+        return std::unexpected(std::move(height.error()));
+      }
+      sheet.default_row_height = *height;
+      return {};
+    }
+    default:
+      return AppendCells(rec, sheet.cells);
+  }
+}
+
 }  // namespace
 
-std::expected<std::vector<model::Cell>, Error> ParseSheet(Bytes stream,
-                                                          uint32_t offset) {
+std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
   if (offset > stream.size() || stream.size() - offset < kRecordHeaderSize) {
     return std::unexpected(Error{"sheet substream offset is out of bounds"});
   }
@@ -402,7 +581,7 @@ std::expected<std::vector<model::Cell>, Error> ParseSheet(Bytes stream,
     return std::unexpected(Error{"sheet BOF dt is not a worksheet (0x0010)"});
   }
 
-  std::vector<model::Cell> cells;
+  SheetData sheet;
   int nested = 0;
   for (;;) {
     auto next = records.Next();
@@ -427,12 +606,12 @@ std::expected<std::vector<model::Cell>, Error> ParseSheet(Bytes stream,
     if (nested > 0) {
       continue;
     }
-    auto appended = AppendCells(rec, cells);
+    auto appended = AppendSheetRecord(rec, sheet);
     if (!appended) {
       return std::unexpected(std::move(appended.error()));
     }
   }
-  return cells;
+  return sheet;
 }
 
 }  // namespace xlscraft::xls

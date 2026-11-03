@@ -405,11 +405,11 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
     if (!model::IsWritable(sheet.type)) {
       continue;
     }
-    auto cells = ParseSheet(stream, sheet.boundsheet_pos);
-    if (!cells) {
-      return std::unexpected(std::move(cells.error()));
+    auto data = ParseSheet(stream, sheet.boundsheet_pos);
+    if (!data) {
+      return std::unexpected(std::move(data.error()));
     }
-    for (const model::Cell& cell : *cells) {
+    for (const model::Cell& cell : data->cells) {
       const auto* text = std::get_if<model::Text>(&cell.value);
       if (text != nullptr && text->sst_index >= workbook->sst.size()) {
         return std::unexpected(
@@ -431,7 +431,27 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
         }
       }
     }
-    sheet.cells = std::move(*cells);
+    // ColInfo.ixfe and Row.ixfe_val are IXFCell indexes too. The column and
+    // row defaults are only bounds-checked: real producers store the default
+    // cell format (15) there even when it is a style XF, and geometry styles
+    // are not written yet (M4).
+    if (!workbook->styles.xfs.empty()) {
+      for (const model::ColumnInfo& column : data->columns) {
+        if (column.xf_index >= workbook->styles.xfs.size()) {
+          return std::unexpected(Error{"COLINFO XF index is out of range"});
+        }
+      }
+      for (const model::RowInfo& row : data->rows) {
+        if (row.formatted && row.xf_index >= workbook->styles.xfs.size()) {
+          return std::unexpected(Error{"ROW XF index is out of range"});
+        }
+      }
+    }
+    sheet.cells = std::move(data->cells);
+    sheet.columns = std::move(data->columns);
+    sheet.rows = std::move(data->rows);
+    sheet.default_col_width = data->default_col_width;
+    sheet.default_row_height = data->default_row_height;
   }
   return workbook;
 }

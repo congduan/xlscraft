@@ -31,7 +31,7 @@ using test::Bytes;
 // Records the worksheet dispatcher decodes. Every one of them rejects an
 // empty payload, which is what makes the probe's expectation unambiguous:
 // only unknown ids (and the EOF that closes the substream) may succeed.
-bool IsCellRecord(uint16_t id) {
+bool IsDecodedSheetRecord(uint16_t id) {
   switch (id) {
     case kRecLabelSst:
     case kRecLabel:
@@ -41,6 +41,10 @@ bool IsCellRecord(uint16_t id) {
     case kRecMulRk:
     case kRecMulBlank:
     case kRecBoolErr:
+    case kRecColInfo:
+    case kRecRow:
+    case kRecDefColWidth:
+    case kRecDefaultRowHeight:
       return true;
     default:
       return false;
@@ -75,23 +79,23 @@ TEST(M2RobustnessTest, EveryRecordIdIsDispatchedInASheet) {
     test::Rec(substream, id, Bytes{});
     test::Rec(substream, kRecEof, Bytes{});
 
-    auto cells = ParseSheet(substream, 0);
+    auto sheet = ParseSheet(substream, 0);
     if (id == kRecBof) {
-      ASSERT_FALSE(cells.has_value()) << "record id " << id;
+      ASSERT_FALSE(sheet.has_value()) << "record id " << id;
       continue;
     }
     if (id == kRecEof) {
-      ASSERT_TRUE(cells.has_value()) << "record id " << id;
-      EXPECT_TRUE(cells->empty()) << "record id " << id;
+      ASSERT_TRUE(sheet.has_value()) << "record id " << id;
+      EXPECT_TRUE(sheet->cells.empty()) << "record id " << id;
       continue;
     }
-    if (IsCellRecord(id)) {
-      EXPECT_FALSE(cells.has_value()) << "record id " << id;
+    if (IsDecodedSheetRecord(id)) {
+      EXPECT_FALSE(sheet.has_value()) << "record id " << id;
       continue;
     }
-    ASSERT_TRUE(cells.has_value())
-        << "record id " << id << ": " << cells.error().message;
-    EXPECT_TRUE(cells->empty()) << "record id " << id;
+    ASSERT_TRUE(sheet.has_value())
+        << "record id " << id << ": " << sheet.error().message;
+    EXPECT_TRUE(sheet->cells.empty()) << "record id " << id;
   }
 }
 

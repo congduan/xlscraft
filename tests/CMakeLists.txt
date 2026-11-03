@@ -51,4 +51,10 @@ if(XLSCRAFT_BUILD_TESTS)
   add_executable(m2_robustness_test m2_robustness_test.cc)
   target_link_libraries(m2_robustness_test PRIVATE xlscraft_xls GTest::gtest_main)
   gtest_discover_tests(m2_robustness_test)
+
+  add_executable(m2_layout_test m2_layout_test.cc)
+  target_link_libraries(m2_layout_test
+                        PRIVATE xlscraft_xls xlscraft_xlsx miniz
+                                GTest::gtest_main)
+  gtest_discover_tests(m2_layout_test)
 endif()

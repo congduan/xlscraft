@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -335,6 +336,13 @@ std::string FormatPoints(uint16_t twips) {
   return std::format("{}", static_cast<double>(twips) / 20.0);
 }
 
+// coldx is in 1/256th of a character width ([MS-XLS] §2.4.53), the same unit
+// as SpreadsheetML's <col width> (ECMA-376 §18.3.1.13), so it is a plain
+// scaling with no pixel or maximum-digit-width adjustment.
+std::string FormatColumnWidth(uint16_t width_256) {
+  return std::format("{}", static_cast<double>(width_256) / 256.0);
+}
+
 void AppendFont(pugi::xml_node fonts, const model::Font& font) {
   pugi::xml_node node = fonts.append_child("font");
   if (font.weight >= 700) {
@@ -606,65 +614,150 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
                      return a->col < b->col;
                    });
 
+  // Row records are keyed by row index; a later Row record overrides an
+  // earlier one, which is how Excel resolves duplicates.
+  std::map<uint32_t, const model::RowInfo*> row_info;
+  for (const model::RowInfo& info : sheet.rows) {
+    row_info[info.row] = &info;
+  }
+
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("worksheet");
   Attr(root, "xmlns", kSpreadsheetmlNamespace);
+
+  // ECMA-376 §18.3.1.87 makes defaultRowHeight required, so the element is
+  // emitted only when a DefaultRowHeight record supplied one. DefColWidth
+  // alone cannot produce it.
+  if (sheet.default_row_height.has_value()) {
+    pugi::xml_node format = root.append_child("sheetFormatPr");
+    if (sheet.default_col_width.has_value()) {
+      Attr(format, "defaultColWidth", std::to_string(*sheet.default_col_width));
+    }
+    Attr(format, "defaultRowHeight",
+         FormatPoints(sheet.default_row_height->height_twips));
+    if (sheet.default_row_height->zero_height) {
+      Attr(format, "zeroHeight", "1");
+    }
+    if (sheet.default_row_height->custom_height) {
+      Attr(format, "customHeight", "1");
+    }
+  }
+
+  // <cols> must precede <sheetData> in the worksheet element sequence.
+  if (!sheet.columns.empty()) {
+    pugi::xml_node cols = root.append_child("cols");
+    for (const model::ColumnInfo& column : sheet.columns) {
+      pugi::xml_node node = cols.append_child("col");
+      Attr(node, "min", std::to_string(column.first + 1));
+      Attr(node, "max", std::to_string(column.last + 1));
+      Attr(node, "width", FormatColumnWidth(column.width_256));
+      if (column.hidden) {
+        Attr(node, "hidden", "1");
+      }
+      if (column.user_set) {
+        Attr(node, "customWidth", "1");
+      }
+    }
+  }
+
   pugi::xml_node data = root.append_child("sheetData");
   // When a styles part exists the cellXfs table is exactly the XF collection,
   // so the raw ixfe is the `s` index. Cells keep no `s` attribute when the
   // workbook has no styles at all.
   const bool has_xfs = !workbook.styles.xfs.empty();
-  pugi::xml_node row;
-  uint32_t current_row = 0;
-  bool has_row = false;
-  for (size_t i = 0; i < cells.size(); ++i) {
-    const model::Cell& cell = *cells[i];
-    // A malformed substream can repeat a cell; the last record wins, as it
-    // does in Excel. stable_sort keeps record order for equal coordinates.
-    if (i + 1 < cells.size() && cells[i + 1]->row == cell.row &&
-        cells[i + 1]->col == cell.col) {
-      continue;
+
+  // Rows that carry cells and rows that carry geometry both need an element.
+  std::vector<uint32_t> row_numbers;
+  row_numbers.reserve(cells.size() + row_info.size());
+  for (const model::Cell* cell : cells) {
+    row_numbers.push_back(cell->row);
+  }
+  for (const auto& [index, info] : row_info) {
+    row_numbers.push_back(index);
+  }
+  std::sort(row_numbers.begin(), row_numbers.end());
+  row_numbers.erase(std::unique(row_numbers.begin(), row_numbers.end()),
+                    row_numbers.end());
+
+  size_t next_cell = 0;
+  for (const uint32_t row_index : row_numbers) {
+    const size_t begin = next_cell;
+    while (next_cell < cells.size() && cells[next_cell]->row == row_index) {
+      ++next_cell;
     }
-    auto rendered = RenderCellValue(cell, workbook);
-    if (!rendered) {
-      return std::unexpected(std::move(rendered.error()));
-    }
-    // BLANK/MULBLANK carry no value, only an ixfe. A blank is written as a
-    // styled placeholder when that ixfe points somewhere other than the
-    // default XF; otherwise it is skipped, so a workbook without styles keeps
-    // its zero-`s` shape.
-    const bool styled_blank = !*rendered && has_xfs && cell.xf_index != 0;
-    if (!*rendered && !styled_blank) {
-      continue;
-    }
-    if (!has_row || cell.row != current_row) {
-      row = data.append_child("row");
-      Attr(row, "r", std::to_string(cell.row + 1));
-      current_row = cell.row;
-      has_row = true;
-    }
-    pugi::xml_node node = row.append_child("c");
-    Attr(node, "r", CellReference(cell));
-    if (has_xfs) {
-      Attr(node, "s", std::to_string(cell.xf_index));
-    }
-    if (!*rendered) {
-      continue;  // Styled blank: no t and no value child.
-    }
-    if ((*rendered)->type != nullptr) {
-      Attr(node, "t", (*rendered)->type);
-    }
-    if ((*rendered)->inline_string) {
-      pugi::xml_node is = node.append_child("is");
-      pugi::xml_node text = is.append_child("t");
-      if (StartsOrEndsWithWhitespace((*rendered)->text)) {
-        Attr(text, "xml:space", "preserve");
+    const auto found = row_info.find(row_index);
+    const model::RowInfo* info =
+        found == row_info.end() ? nullptr : found->second;
+    const bool row_styled =
+        info != nullptr && (info->hidden || info->custom_height);
+
+    bool row_open = false;
+    pugi::xml_node row;
+    // A row element appears only when it carries a cell or row properties, so
+    // a row holding nothing but skipped blanks stays absent.
+    auto ensure_row = [&]() -> pugi::xml_node {
+      if (row_open) {
+        return row;
       }
-      const std::string safe = XmlSafe((*rendered)->text);
-      text.text().set(safe.c_str());
-    } else {
-      pugi::xml_node value = node.append_child("v");
-      value.text().set((*rendered)->text.c_str());
+      row = data.append_child("row");
+      Attr(row, "r", std::to_string(row_index + 1));
+      if (row_styled) {
+        Attr(row, "ht", FormatPoints(info->height_twips));
+        if (info->custom_height) {
+          Attr(row, "customHeight", "1");
+        }
+        if (info->hidden) {
+          Attr(row, "hidden", "1");
+        }
+      }
+      row_open = true;
+      return row;
+    };
+    if (row_styled) {
+      ensure_row();
+    }
+    for (size_t i = begin; i < next_cell; ++i) {
+      const model::Cell& cell = *cells[i];
+      // A malformed substream can repeat a cell; the last record wins, as it
+      // does in Excel. stable_sort keeps record order for equal coordinates.
+      if (i + 1 < next_cell && cells[i + 1]->col == cell.col) {
+        continue;
+      }
+      auto rendered = RenderCellValue(cell, workbook);
+      if (!rendered) {
+        return std::unexpected(std::move(rendered.error()));
+      }
+      // BLANK/MULBLANK carry no value, only an ixfe. A blank is written as a
+      // styled placeholder when that ixfe points somewhere other than the
+      // default XF; otherwise it is skipped, so a workbook without styles
+      // keeps its zero-`s` shape.
+      const bool styled_blank = !*rendered && has_xfs && cell.xf_index != 0;
+      if (!*rendered && !styled_blank) {
+        continue;
+      }
+      pugi::xml_node node = ensure_row().append_child("c");
+      Attr(node, "r", CellReference(cell));
+      if (has_xfs) {
+        Attr(node, "s", std::to_string(cell.xf_index));
+      }
+      if (!*rendered) {
+        continue;  // Styled blank: no t and no value child.
+      }
+      if ((*rendered)->type != nullptr) {
+        Attr(node, "t", (*rendered)->type);
+      }
+      if ((*rendered)->inline_string) {
+        pugi::xml_node is = node.append_child("is");
+        pugi::xml_node text = is.append_child("t");
+        if (StartsOrEndsWithWhitespace((*rendered)->text)) {
+          Attr(text, "xml:space", "preserve");
+        }
+        const std::string safe = XmlSafe((*rendered)->text);
+        text.text().set(safe.c_str());
+      } else {
+        pugi::xml_node value = node.append_child("v");
+        value.text().set((*rendered)->text.c_str());
+      }
     }
   }
   return Serialize(document);

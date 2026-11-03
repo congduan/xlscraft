@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <vector>
 
 #include "base/binary.h"
@@ -25,13 +26,24 @@
 
 namespace xlscraft::xls {
 
+// Everything a worksheet substream contributes to the IR: cells plus the
+// column/row geometry records. `columns` and `rows` keep record order because
+// overlapping ColInfo ranges and repeated Row records are resolved by the
+// writer (last record wins), matching Excel.
+struct SheetData {
+  std::vector<model::Cell> cells;
+  std::vector<model::ColumnInfo> columns;
+  std::vector<model::RowInfo> rows;
+  std::optional<uint16_t> default_col_width;
+  std::optional<model::DefaultRowHeight> default_row_height;
+};
+
 // Decodes the worksheet substream starting at `offset`, a BoundSheet8
 // lbPlyPos ([MS-XLS] §2.4.28). The substream runs from its BOF to the matching
 // EOF; BOF..EOF substreams nested inside it (embedded charts) are skipped.
-// LabelSst, Number, RK, MulRk and BoolErr become cells; other cell records
-// (Blank/MulBlank, Label, Formula) are skipped until their batch lands.
-std::expected<std::vector<model::Cell>, Error> ParseSheet(base::Bytes stream,
-                                                          uint32_t offset);
+// Cell records become cells; ColInfo, Row, DefColWidth and DefaultRowHeight
+// become geometry. Records not yet mapped are skipped.
+std::expected<SheetData, Error> ParseSheet(base::Bytes stream, uint32_t offset);
 
 }  // namespace xlscraft::xls
 

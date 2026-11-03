@@ -23,23 +23,27 @@ namespace xlscraft::xls {
 // per record so dispatch never carries a bare number; each line names the
 // section that defines the record and mirrors docs/RECORD-COVERAGE.md.
 
-inline constexpr uint16_t kRecBof = 0x0809;         // §2.4.21 BOF
-inline constexpr uint16_t kRecEof = 0x000A;         // §2.4.103 EOF
-inline constexpr uint16_t kRecBoundSheet = 0x0085;  // §2.4.28 BoundSheet8
-inline constexpr uint16_t kRecSst = 0x00FC;         // §2.4.265 SST
-inline constexpr uint16_t kRecContinue = 0x003C;    // §2.4.58 Continue
-inline constexpr uint16_t kRecCodepage = 0x0042;    // §2.4.52 CodePage
-inline constexpr uint16_t kRecLabelSst = 0x00FD;    // §2.4.149 LabelSst
-inline constexpr uint16_t kRecLabel = 0x0204;       // §2.4.148 Label
-inline constexpr uint16_t kRecBlank = 0x0201;       // §2.4.20 Blank
-inline constexpr uint16_t kRecNumber = 0x0203;      // §2.4.180 Number
-inline constexpr uint16_t kRecRk = 0x027E;          // §2.4.220 RK
-inline constexpr uint16_t kRecMulRk = 0x00BD;       // §2.4.175 MulRk
-inline constexpr uint16_t kRecMulBlank = 0x00BE;    // §2.4.174 MulBlank
-inline constexpr uint16_t kRecBoolErr = 0x0205;     // §2.4.24 BoolErr
-inline constexpr uint16_t kRecFont = 0x0031;        // §2.4.146 Font
-inline constexpr uint16_t kRecFormat = 0x041E;      // §2.4.166 Format
-inline constexpr uint16_t kRecXf = 0x00E0;          // §2.4.173 XF
+inline constexpr uint16_t kRecBof = 0x0809;          // §2.4.21 BOF
+inline constexpr uint16_t kRecEof = 0x000A;          // §2.4.103 EOF
+inline constexpr uint16_t kRecBoundSheet = 0x0085;   // §2.4.28 BoundSheet8
+inline constexpr uint16_t kRecSst = 0x00FC;          // §2.4.265 SST
+inline constexpr uint16_t kRecContinue = 0x003C;     // §2.4.58 Continue
+inline constexpr uint16_t kRecCodepage = 0x0042;     // §2.4.52 CodePage
+inline constexpr uint16_t kRecLabelSst = 0x00FD;     // §2.4.149 LabelSst
+inline constexpr uint16_t kRecLabel = 0x0204;        // §2.4.148 Label
+inline constexpr uint16_t kRecBlank = 0x0201;        // §2.4.20 Blank
+inline constexpr uint16_t kRecNumber = 0x0203;       // §2.4.180 Number
+inline constexpr uint16_t kRecRk = 0x027E;           // §2.4.220 RK
+inline constexpr uint16_t kRecMulRk = 0x00BD;        // §2.4.175 MulRk
+inline constexpr uint16_t kRecMulBlank = 0x00BE;     // §2.4.174 MulBlank
+inline constexpr uint16_t kRecBoolErr = 0x0205;      // §2.4.24 BoolErr
+inline constexpr uint16_t kRecFont = 0x0031;         // §2.4.146 Font
+inline constexpr uint16_t kRecFormat = 0x041E;       // §2.4.166 Format
+inline constexpr uint16_t kRecXf = 0x00E0;           // §2.4.173 XF
+inline constexpr uint16_t kRecDefColWidth = 0x0055;  // §2.4.89 DefColWidth
+inline constexpr uint16_t kRecColInfo = 0x007D;      // §2.4.53 ColInfo
+inline constexpr uint16_t kRecRow = 0x0208;          // §2.4.312 Row
+inline constexpr uint16_t kRecDefaultRowHeight = 0x0225;  // §2.4.87
 
 }  // namespace xlscraft::xls
 

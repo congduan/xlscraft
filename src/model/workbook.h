@@ -16,6 +16,7 @@
 #define SRC_MODEL_WORKBOOK_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -128,15 +129,52 @@ struct Styles {
   std::vector<NumberFormat> number_formats;
 };
 
+// ColInfo ([MS-XLS] §2.4.53): formatting for a range of columns. `width_256`
+// is the record's coldx in 1/256th of a character width, the same unit as
+// SpreadsheetML's <col width>, so the writer divides by 256 without a metric
+// conversion.
+struct ColumnInfo {
+  uint16_t first = 0;      // colFirst, zero-based
+  uint16_t last = 0;       // colLast, zero-based
+  uint16_t width_256 = 0;  // coldx
+  uint16_t xf_index = 0;   // ixfe: index into Workbook::styles.xfs
+  bool hidden = false;     // fHidden
+  bool user_set = false;   // fUserSet: width differs from DefColWidth
+};
+
+// Row ([MS-XLS] §2.4.312): height and visibility of one row. `height_twips`
+// is miyRw; the writer converts it to points.
+struct RowInfo {
+  uint16_t row = 0;            // rw, zero-based
+  uint16_t height_twips = 0;   // miyRw
+  uint16_t xf_index = 0;       // ixfe_val, meaningful when `formatted`
+  bool hidden = false;         // fDyZero
+  bool custom_height = false;  // fUnsynced
+  bool formatted = false;      // fGhostDirty
+};
+
+// DefaultRowHeight ([MS-XLS] §2.4.87): the default height of empty rows.
+// With `zero_height` the record's height field is miyRwHidden, the height to
+// restore when the row is unhidden.
+struct DefaultRowHeight {
+  uint16_t height_twips = 0;   // miyRw / miyRwHidden
+  bool custom_height = false;  // fUnsynced
+  bool zero_height = false;    // fDyZero
+};
+
 // One entry of the workbook's sheet index, decoded from BoundSheet8
-// ([MS-XLS] §2.4.28), together with the cells found in the sheet substream
+// ([MS-XLS] §2.4.28), together with the contents of the sheet substream
 // located by `boundsheet_pos`.
 struct SheetEntry {
   std::string name;         // UTF-8
   uint32_t boundsheet_pos;  // lbPlyPos: stream offset of the sheet's BOF
   SheetVisibility visibility = SheetVisibility::kVisible;
   SheetType type = SheetType::kWorksheet;
-  std::vector<Cell> cells;  // decoded cells in record order
+  std::vector<Cell> cells;                    // decoded cells in record order
+  std::vector<ColumnInfo> columns;            // ColInfo records in record order
+  std::vector<RowInfo> rows;                  // Row records in record order
+  std::optional<uint16_t> default_col_width;  // DefColWidth, chars
+  std::optional<DefaultRowHeight> default_row_height;  // DefaultRowHeight
 };
 
 // True when the sheet substream is a worksheet and should be written to the
