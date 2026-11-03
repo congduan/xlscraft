@@ -92,6 +92,26 @@ Every implemented record has a `kRecXxx` constant in
 | Adjacent MergeCells records accumulate | 0x00E5 | §2.4.168 | ✅ | `AccumulatesAdjacentMergeRecords` |
 | `<mergeCells count><mergeCell ref="A1:B2">` after `sheetData` | — | ECMA-376 §18.3.1.55 | ✅ | `WritesMergeCellsAfterSheetData`, `WritesMultipleMergeRanges`, `ConvertsMergedWorkbookEndToEnd` |
 
+## Formulas (M3)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| Formula — row/col/ixfe/num (8) / grbit cache bits / chn / cce / rgce | 0x0006 | §2.4.127 | ✅ | `M3FormulaTest.ParsesFormulaRecordHeader`, `TruncatedFormulaIsError`, `CceBeyondRecordIsError` |
+| RPN ptgInt / ptgNum | — | §2.5.198.103, §2.5.198.104 | ✅ | `M3RpnTest.ParsesIntegerLiteral`, `ParsesFloatLiteral` |
+| RPN ptgStr — compressed + UTF-16 (`fHighByte`) | — | §2.5.198.113 | ✅ | `M3RpnTest.ParsesStringLiteral`, `ParsesUtf16StringLiteral` |
+| RPN ptgBool / ptgErr / ptgMiss | — | §2.5.198.109–.111 | ✅ | `M3RpnTest.ParsesBooleanAndErrorLiterals` |
+| RPN ptgRef(V/A) / ptgArea(V/A) — relative/absolute bits | — | §2.5.198.34–.37, §2.5.198.114 variants | ✅ | `M3RpnTest.ParsesCellReference`, `ParsesAbsoluteReference`, `ParsesAreaReference` |
+| RPN binary operators (ptgAdd + ptg class bits 0x20/0x40/0x60) | — | §2.5.198.25 | ✅ | `M3RpnTest.ParsesAddition` |
+| RPN unary minus / parentheses | — | §2.5.198.28/.29, §2.5.198.30/.31 | ✅ | `M3RpnTest.UnaryMinusReducesOneOperand` |
+| RPN ptgFunc(Var) + function name table | — | §2.5.198.130–.133 | ✅ | `M3RpnTest.ParsesSumFunction`; unknown iftab → `FN<index>` placeholder (`UnknownFunctionGetsPlaceholderName`), see KNOWN-SIMPLIFICATIONS |
+| RPN truncation / leftover tokens / unknown opcode | — | §2.5.198.114 | ✅ | `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError` |
+| Formula text rendering (infix, refs, quoting) | — | ECMA-376 §18.3.1.40 | ✅ | `M3FormulaTest.FormulaToTextRendersInfix`, `FormulaToTextRendersRefAndFunction`, `FormulaToTextEscapesQuotes` |
+| `<f>` element written verbatim (no `t` attribute guessing) | — | ECMA-376 §18.3.1.4 | ✅ | `tests/m3_rpn_test.cc` sheet tests; `<f>` emitted for every formula cell |
+| String — cached string completes a string-cache FORMULA | 0x0207 | §2.4.207 | ✅ | `M3SheetFormulaTest.StringRecordCompletesStringCachedFormula`; STRING without a parked FORMULA is an error (`StringWithoutPendingFormulaIsError`); truncated characters rejected (`StringTruncatedCharactersAreError`); no Continue chaining, see KNOWN-SIMPLIFICATIONS |
+| Array — ref8 + grbitNotUsed + cce + rgce | 0x0221 | §2.4.19 | ✅ | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError`; inverted range rejected |
+| Array members via ptgExp → ARRAY range match | — | §2.5.198.114, §2.4.19 | ✅ | `M3SheetFormulaTest.ArrayProvidesExpressionForPtgExpMember`, `ArrayMasterFormulaCellUsesArrayExpression` |
+| SharedFmla — members share the master expression | 0x04BC | §2.4.232 | ✅ | SHRFMLA after a parked ptgExp FORMULA (parser path exercised via the sheet switch); SHRFMLA without a parked FORMULA is an error |
+
 ## Styles (M2 batch 2)
 
 | Record / feature | Id | Spec | Status | Test / notes |
@@ -167,6 +187,10 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | Inverted merge range in the IR (writer) | `M2MergedTest.RejectsInvertedMergeRangeInTheIr` |
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
 | All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |
+| Formula record too short / cce past the record / bad RPN | `M3FormulaTest.TruncatedFormulaIsError`, `CceBeyondRecordIsError`, `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError` |
+| STRING without a parked FORMULA / STRING characters past the record | `M3SheetFormulaTest.StringWithoutPendingFormulaIsError`, `StringTruncatedCharactersAreError` |
+| ARRAY header too short / cce past the record / inverted range | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError` |
+| SHRFMLA without a parked FORMULA / rgce truncated | sheet parser path, see `tests/m3_rpn_test.cc` sheet tests |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
 | FORMAT string past the end of its record | `M2StylesTest.FormatTruncatedStringIsError` |
 | FONT record / font name too short | `M2StylesTest.FontTooShortIsError`, `FontNamePastEndIsError` |

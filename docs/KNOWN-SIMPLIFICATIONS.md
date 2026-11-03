@@ -258,3 +258,51 @@ reserves `0x00FF` for "all columns". A whole-row range (`rwFirst` 0,
 
 **Plan:** permanent robustness rule.
 
+## Formulas (M3, 2026-11-03)
+
+### STRING does not span Continue records
+
+The cached-string STRING record (0x0207, §2.4.207) is parsed as a single
+record: characters that do not fit its payload are rejected with "STRING
+characters out of bounds" rather than being stitched across Continue
+records. Real cached strings are almost always short, so the fail-loud path
+is preferred over a partial conversion.
+
+**Plan:** add Continue chaining if a corpus file trips this.
+
+### Array formula members share the ARRAY expression verbatim
+
+Every ptgExp member inside an ARRAY ref8 range emits the ARRAY's shared
+expression as its `<f>` text; per-member relative-reference shifting (the
+way Excel displays `=SUM(A1:A3)` differently in each member cell) is not
+performed, and the shared-formula master/member distinction is not written
+(`t="shared"` / `si` attributes are absent).
+
+**Plan:** revisit when formula-text parity on the corpus requires it.
+
+### Unknown iftab function names become FN<index> placeholders
+
+ptgFunc/ptgFuncVar with a function index outside the implemented name table
+render as `FN123` instead of failing, so unusual functions still convert
+with a visible placeholder.
+
+**Plan:** extend the function table from the corpus instead.
+
+### Cached string/bool/error results are not rendered into <c>
+
+FORMULA grbit cache bits distinguish number/string/bool/error results, but
+the writer emits only `<f>` plus a numeric `<v>`; a string-cached formula
+keeps its cached text in the IR (`FormulaText::string_value`) without
+writing `t="str"`/`<v>` pairs.
+
+**Plan:** M3 follow-up batch with end-to-end corpus assertion.
+
+### A ptgExp member with no completing record is dropped silently
+
+A shared-formula member whose ARRAY or SHRFMLA record never arrives (before
+the sheet's EOF) contributes no cell rather than failing the conversion;
+the completing records themselves error loudly when they arrive without a
+parked FORMULA.
+
+**Plan:** revisit with the corpus parity gate.
+

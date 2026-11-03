@@ -145,8 +145,13 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ row/col bounds validation on all decoded cell records (BIFF8 A..IV grid)
 - ✅ MERGEDCELLS (0x00E5) → `<mergeCells>` / `<mergeCell ref="A1:B2">`
   (M2 batch 5); adjacent records accumulate, ranges keep record order
-- ☐ FORMULA + RPN (M3)
-- ☐ shared/array formulas (M3)
+- ✅ FORMULA + RPN (M3): FORMULA 0x0006 with ptgInt/Num/Str/Bool/Err/Miss,
+  ptgRef/ptgArea (V/A), binary/unary/paren operators and ptgFunc with a
+  function-name table → `<f>` formula text
+- ◐ shared/array formulas (M3): SHRFMLA 0x04BC and ARRAY 0x0221 complete
+  parked ptgExp members, STRING 0x0207 completes string-cache FORMULAs;
+  array member text reuses the ARRAY expression verbatim, and cached
+  string/bool/error result rendering in `<c t=...>` is still minimal
 
 ### 6.4 Styles
 - ✅ XF → cellXfs mapping (`ixfe` passthrough, `s` attribute)
