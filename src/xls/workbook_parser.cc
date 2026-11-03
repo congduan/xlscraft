@@ -415,12 +415,20 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
         return std::unexpected(
             Error{"LABELSST shared-string index is out of range"});
       }
-      // ixfe indexes the XF collection. When the stream carries no XF record
-      // at all (synthetic or degenerate input) every cell uses the implicit
-      // default format, so there is nothing to validate.
-      if (!workbook->styles.xfs.empty() &&
-          cell.xf_index >= workbook->styles.xfs.size()) {
-        return std::unexpected(Error{"cell XF index is out of range"});
+      // ixfe ([MS-XLS] §2.5.168 IXFCell) indexes the XF collection. When the
+      // stream carries no XF record at all (synthetic or degenerate input)
+      // every cell uses the implicit default format, so there is nothing to
+      // validate. Otherwise the index must be in range, and 0 means "ignore
+      // the format index" while any other value must reference a cell XF
+      // (grbit.fStyle = 0), never a style XF.
+      if (!workbook->styles.xfs.empty()) {
+        if (cell.xf_index >= workbook->styles.xfs.size()) {
+          return std::unexpected(Error{"cell XF index is out of range"});
+        }
+        if (cell.xf_index != 0 &&
+            workbook->styles.xfs[cell.xf_index].is_style) {
+          return std::unexpected(Error{"cell ixfe references a style XF"});
+        }
       }
     }
     sheet.cells = std::move(*cells);

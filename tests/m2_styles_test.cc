@@ -199,6 +199,31 @@ TEST(M2StylesTest, CellXfIndexOutOfRangeIsError) {
   EXPECT_NE(workbook.error().message.find("XF index"), std::string::npos);
 }
 
+// IXFCell ([MS-XLS] §2.5.168): a non-zero ixfe must reference a cell XF
+// (grbit.fStyle = 0), never a style XF.
+TEST(M2StylesTest, CellIxfeReferencingStyleXfIsError) {
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0));               // cell XF at index 0
+  Rec(globals, kRecXf, XfPayload(0, 0, true, 0xFFF));  // style XF at index 1
+  auto workbook = ParseWorkbook(BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecNumber, NumberCell(0, 0, 1, 1.0)}})}},
+      Bytes{}, globals));
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("style XF"), std::string::npos);
+}
+
+TEST(M2StylesTest, CellIxfeZeroIsAllowedWithXfTable) {
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0));               // cell XF at index 0
+  Rec(globals, kRecXf, XfPayload(0, 0, true, 0xFFF));  // style XF at index 1
+  auto workbook = ParseWorkbook(BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecNumber, NumberCell(0, 0, 0, 1.0)}})}},
+      Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+}
+
 TEST(M2StylesTest, BuiltinNumberFormatTable) {
   EXPECT_EQ(model::BuiltinNumberFormatCode(0), "General");
   EXPECT_EQ(model::BuiltinNumberFormatCode(2), "0.00");

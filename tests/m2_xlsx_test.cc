@@ -261,7 +261,7 @@ TEST(M2XlsxTest, WritesStyledBlankPlaceholder) {
       << sheet;
 }
 
-TEST(M2XlsxTest, SkipsBlankCellWithDefaultXfOrNoStyles) {
+TEST(M2XlsxTest, SkipsBlankCellWithIgnoredXfOrNoStyles) {
   {
     // No styles part: there is no table a non-zero ixfe could reference.
     model::Cell blank;
@@ -275,7 +275,8 @@ TEST(M2XlsxTest, SkipsBlankCellWithDefaultXfOrNoStyles) {
     EXPECT_EQ(sheet.find("<row"), std::string::npos) << sheet;
   }
   {
-    // ixfe 0 is the default XF, so the placeholder adds nothing.
+    // ixfe 0 means "ignore the format index" ([MS-XLS] §2.5.168 IXFCell),
+    // so the placeholder adds nothing.
     model::Cell blank;
     model::Workbook workbook;
     workbook.sheets.push_back(Sheet("B", {blank}));

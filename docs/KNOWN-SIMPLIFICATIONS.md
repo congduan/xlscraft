@@ -156,10 +156,13 @@ producer has been observed.
 ### Blank cells with ixfe 0 are dropped
 
 `BLANK`/`MULBLANK` carry only formatting. The writer emits `<c r=".." s="N"/>`
-when N is non-zero and the workbook has an XF table; ixfe 0 is treated as the
-implicit default and skipped, which keeps unstyled workbooks free of empty
-cells and `s` attributes. A stream that attached unusual formatting to XF 0
-loses that empty-cell outline, because an empty cell with no visual content
-is indistinguishable from an absent cell in SpreadsheetML.
+when N is non-zero and the workbook has an XF table; ixfe 0 means "ignore the
+format index" per [MS-XLS] §2.5.168 IXFCell, so it is treated as unformatted
+and skipped, which keeps unstyled workbooks free of empty cells and `s`
+attributes. A stream that attached unusual formatting to XF 0 loses that
+empty-cell outline, because an empty cell with no visual content is
+indistinguishable from an absent cell in SpreadsheetML. (Excel's built-in
+default cell format lives at index 15; index 0 is reserved by the spec, not
+"the Normal style".)
 
-**Plan:** permanent; index 0 is Excel's Normal style in real files.
+**Plan:** permanent; real producers do not attach formatting to ixfe 0.
