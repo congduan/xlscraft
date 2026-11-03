@@ -76,7 +76,7 @@ Every implemented record has a `kRecXxx` constant in
 | Row — `rw` / `miyRw` / `ixfe_val` | 0x0208 | §2.4.312 | ✅ | `M2LayoutTest.DecodesRowHeightAndFlags` |
 | Row — `fUnsynced` → `customHeight`, `fDyZero` → `hidden` | 0x0208 | §2.4.312 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
 | Row — `ixfe_val` ignored unless `fGhostDirty` | 0x0208 | §2.4.312 | ✅ | `IgnoresRowXfWhenNotFormatted` |
-| `<row r ht customHeight hidden>` | — | ECMA-376 §18.3.1.73 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
+| `<row r ht customHeight hidden>` | — | ECMA-376 §18.3.1.73 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells`, `WritesAutoRowHeightWhenDiffersFromDefault`, `OmitsRowHeightWhenEqualsDefault` |
 | DefColWidth → `sheetFormatPr/@defaultColWidth` | 0x0055 | §2.4.89 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |
 | DefaultRowHeight → `sheetFormatPr/@defaultRowHeight` | 0x0225 | §2.4.87 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |
 | DefaultRowHeight — `fDyZero` → `zeroHeight`, `fUnsynced` → `customHeight` | 0x0225 | §2.4.87 | ✅ | `DefaultRowHeightZeroHeightKeepsUnhiddenHeight`, `WritesZeroHeightAndCustomDefault` |

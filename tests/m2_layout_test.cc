@@ -383,6 +383,31 @@ TEST(M2LayoutTest, WritesHiddenRowWithoutCells) {
       << sheet;
 }
 
+TEST(M2LayoutTest, WritesAutoRowHeightWhenDiffersFromDefault) {
+  // fUnsynced = 0 still carries an automatic height. When it differs from
+  // DefaultRowHeight the row must keep it, or it falls back to the default.
+  auto workbook =
+      ParseOneSheet({{kRecDefaultRowHeight, DefaultRowHeightPayload(240)},
+                     {kRecRow, RowPayload(0, 420, 0)},
+                     {kRecNumber, NumberCell(0, 0, 0, 1.0)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::string sheet = SheetXml(*workbook);
+  EXPECT_NE(sheet.find("<row r=\"1\" ht=\"21\">"), std::string::npos) << sheet;
+  EXPECT_EQ(sheet.find("customHeight"), std::string::npos) << sheet;
+}
+
+TEST(M2LayoutTest, OmitsRowHeightWhenEqualsDefault) {
+  auto workbook =
+      ParseOneSheet({{kRecDefaultRowHeight, DefaultRowHeightPayload(240)},
+                     {kRecRow, RowPayload(0, 240, 0)},
+                     {kRecNumber, NumberCell(0, 0, 0, 1.0)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::string sheet = SheetXml(*workbook);
+  EXPECT_NE(sheet.find("<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>"),
+            std::string::npos)
+      << sheet;
+}
+
 TEST(M2LayoutTest, LastRowRecordWins) {
   model::Workbook workbook = OneCellWorkbook();
   model::RowInfo first = RowHeight(0, 300);

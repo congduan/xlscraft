@@ -712,8 +712,16 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     const auto found = row_info.find(row_index);
     const model::RowInfo* info =
         found == row_info.end() ? nullptr : found->second;
+    // miyRw is meaningful even when fUnsynced is clear: a producer can store
+    // an automatic height that differs from DefaultRowHeight. Writing ht in
+    // that case keeps the row height, while customHeight stays tied to
+    // fUnsynced so the cell keeps auto-fitting.
+    const bool auto_height_differs =
+        info != nullptr && sheet.default_row_height.has_value() &&
+        info->height_twips != sheet.default_row_height->height_twips;
     const bool row_styled =
-        info != nullptr && (info->hidden || info->custom_height);
+        info != nullptr &&
+        (info->hidden || info->custom_height || auto_height_differs);
 
     bool row_open = false;
     pugi::xml_node row;
