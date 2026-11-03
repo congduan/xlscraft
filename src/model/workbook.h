@@ -64,12 +64,28 @@ struct Bool {
   bool value = false;
 };
 
+// A formula cell ([MS-XLS] §2.4.127): the expression is carried as
+// SpreadsheetML formula text (A1 references, infix operators) rendered by the
+// xls layer's RPN parser. The cached result rides along ([MS-XLS] §2.5.267)
+// so the writer can emit <v> without re-evaluating the formula. An empty
+// `text` means the expression could not be rendered; only the cached value
+// is written then (see docs/KNOWN-SIMPLIFICATIONS.md).
+struct FormulaText {
+  std::string text;
+  enum class ResultKind { kNumber, kString, kBool, kError, kEmpty };
+  ResultKind result_kind = ResultKind::kEmpty;
+  double number_value = 0.0;
+  std::string string_value;
+  bool bool_value = false;
+  uint8_t error_code = 0;
+};
+
 struct ErrorValue {
   uint8_t code = 0;  // BErr ([MS-XLS] §2.5.198.2)
 };
 
-using CellValue =
-    std::variant<Blank, Number, Text, InlineText, Bool, ErrorValue>;
+using CellValue = std::variant<Blank, Number, Text, InlineText, Bool,
+                               ErrorValue, FormulaText>;
 
 // One cell decoded from a worksheet substream. `xf_index` is the Cell
 // structure's ixfe ([MS-XLS] §2.5.19): a zero-based index into

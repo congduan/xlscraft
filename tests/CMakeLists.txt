@@ -63,4 +63,8 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m2_merged_test)
+
+  add_executable(m3_rpn_test m3_rpn_test.cc ../src/xls/formula.cc)
+  target_link_libraries(m3_rpn_test PRIVATE xlscraft_xls GTest::gtest_main)
+  gtest_discover_tests(m3_rpn_test)
 endif()

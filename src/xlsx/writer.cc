@@ -269,6 +269,7 @@ struct CellOutput {
   const char* type;  // ST_CellType; nullptr leaves t off (numeric default)
   std::string text;  // <v> content or the inline string text
   bool inline_string = false;  // write <is><t> instead of <v>
+  std::string formula;         // non-empty writes <f> before the value child
 };
 
 // Renders one cell value; Blank produces nullopt. The caller decides whether
@@ -279,27 +280,68 @@ std::expected<std::optional<CellOutput>, Error> RenderCellValue(
     if (text->sst_index >= workbook.sst.size()) {
       return std::unexpected(Error{"cell shared-string index is out of range"});
     }
-    return CellOutput{"s", std::to_string(text->sst_index)};
+    return CellOutput{"s", std::to_string(text->sst_index), false, ""};
   }
   if (const auto* inline_text = std::get_if<model::InlineText>(&cell.value)) {
-    return CellOutput{"inlineStr", inline_text->text, true};
+    return CellOutput{"inlineStr", inline_text->text, true, ""};
   }
   if (const auto* number = std::get_if<model::Number>(&cell.value)) {
     auto formatted = FormatNumber(number->value);
     if (!formatted) {
       return std::unexpected(std::move(formatted.error()));
     }
-    return CellOutput{nullptr, std::move(*formatted)};
+    return CellOutput{nullptr, std::move(*formatted), false, ""};
   }
   if (const auto* boolean = std::get_if<model::Bool>(&cell.value)) {
-    return CellOutput{"b", boolean->value ? "1" : "0"};
+    return CellOutput{"b", boolean->value ? "1" : "0", false, ""};
   }
   if (const auto* error = std::get_if<model::ErrorValue>(&cell.value)) {
     auto text = ErrorText(error->code);
     if (!text) {
       return std::unexpected(std::move(text.error()));
     }
-    return CellOutput{"e", std::string(*text)};
+    return CellOutput{"e", std::string(*text), false, ""};
+  }
+  if (const auto* formula = std::get_if<model::FormulaText>(&cell.value)) {
+    // SpreadsheetML keeps the formula in <f> and the last calculated result
+    // in <v> (ECMA-376 §18.3.1.40). A formula whose expression could not be
+    // rendered writes only the cached value (see KNOWN-SIMPLIFICATIONS).
+    CellOutput out;
+    out.formula = formula->text;
+    switch (formula->result_kind) {
+      case model::FormulaText::ResultKind::kNumber: {
+        auto formatted = FormatNumber(formula->number_value);
+        if (!formatted) {
+          return std::unexpected(std::move(formatted.error()));
+        }
+        out.text = std::move(*formatted);
+        break;
+      }
+      case model::FormulaText::ResultKind::kString:
+        // A string cache needs a STRING record that the parser does not
+        // associate yet; the formula is written without <v> (logged).
+        if (!formula->string_value.empty()) {
+          out.text = formula->string_value;
+          out.type = "str";
+        }
+        break;
+      case model::FormulaText::ResultKind::kBool:
+        out.type = "b";
+        out.text = formula->bool_value ? "1" : "0";
+        break;
+      case model::FormulaText::ResultKind::kError: {
+        auto text = ErrorText(formula->error_code);
+        if (!text) {
+          return std::unexpected(std::move(text.error()));
+        }
+        out.type = "e";
+        out.text = std::string(*text);
+        break;
+      }
+      case model::FormulaText::ResultKind::kEmpty:
+        break;  // no cached value
+    }
+    return out;
   }
   return std::nullopt;  // model::Blank
 }
@@ -787,6 +829,15 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       }
       if ((*rendered)->type != nullptr) {
         Attr(node, "t", (*rendered)->type);
+      }
+      // <f> precedes <v> in the ECMA-376 cell content sequence (§18.3.1.40);
+      // a formula with no cached value writes <f> alone.
+      if (!(*rendered)->formula.empty()) {
+        pugi::xml_node f = node.append_child("f");
+        f.text().set(XmlSafe((*rendered)->formula).c_str());
+        if ((*rendered)->text.empty()) {
+          continue;
+        }
       }
       if ((*rendered)->inline_string) {
         pugi::xml_node is = node.append_child("is");

@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "base/binary.h"
+#include "xls/formula.h"
 #include "xls/record_codes.h"
 #include "xls/unicode.h"
 
@@ -255,6 +256,229 @@ std::expected<model::Cell, Error> ParseNumber(const Record& rec) {
   double value = 0.0;
   std::memcpy(&value, &bits, sizeof(value));
   cell->value = model::Number{value};
+  return cell;
+}
+
+// FormulaText's cached-result kind from a FormulaCell ([MS-XLS] §2.5.267).
+model::FormulaText ToFormulaText(FormulaCell formula) {
+  model::FormulaText out;
+  out.result_kind =
+      static_cast<model::FormulaText::ResultKind>(formula.result_kind);
+  out.number_value = formula.number_value;
+  out.string_value = std::move(formula.string_value);
+  out.bool_value = formula.bool_value;
+  out.error_code = formula.error_code;
+  if (auto text = FormulaToText(formula.expression)) {
+    out.text = std::move(*text);
+  }
+  // A render failure leaves text empty on purpose: the cached value still
+  // reaches the sheet and the case is logged in KNOWN-SIMPLIFICATIONS.
+  return out;
+}
+
+// Formula ([MS-XLS] §2.4.127): Cell + num (8) + grbit (2) + chn (4) + cce (2)
+// + rgce. The FORMULA record size before rgce.
+constexpr size_t kFormulaHeaderSize = 22;
+
+// SHRFMLA ([MS-XLS] §2.4.232): ref8 (8) + cce (2) + rgce (cce) + ce (1,
+// ignored). The record repeats the shared expression for the FORMULA cell it
+// follows — the group master as well as every ptgExp member.
+constexpr size_t kSharedFmlaHeaderSize = 10;
+constexpr size_t kSharedFmlaCceOffset = 8;
+constexpr size_t kSharedFmlaRgceOffset = 10;
+
+// STRING ([MS-XLS] §2.4.207): XLUnicodeString ([MS-XLS] §2.5.294): cch (2),
+// flags (1, bit 0 = fHighByte), then one or two bytes per character. The
+// record follows a FORMULA whose cached result is a string.
+constexpr size_t kStringCchOffset = 0;
+constexpr size_t kStringFlagsOffset = 2;
+constexpr size_t kStringCharsOffset = 3;
+constexpr size_t kStringHeaderSize = kStringCharsOffset;
+
+// ARRAY ([MS-XLS] §2.4.19): ref8 (8) + grbitNotUsed (2) + cce (2) + rgce.
+constexpr size_t kArrayHeaderSize = 12;
+constexpr size_t kArrayCceOffset = 10;
+constexpr size_t kArrayRgceOffset = 12;
+
+// Shared-formula state within one worksheet substream: the FORMULA cell
+// whose rgce is a single ptgExp ([MS-XLS] §2.5.198.114) or that waits for a
+// STRING cached value ([MS-XLS] §2.4.207), parked until the completing
+// record arrives.
+struct FormulaState {
+  FormulaCell pending;
+  bool has_pending = false;
+  // True when `pending` waits for a STRING record (string cache kind) rather
+  // than a SHRFMLA/ARRAY shared expression.
+  bool wants_string = false;
+};
+
+// One parsed ARRAY record: the range the array formula covers plus its
+// shared expression. Members are matched by ptgExp target cell.
+struct ArrayDefinition {
+  uint16_t row_first = 0;
+  uint16_t row_last = 0;
+  uint16_t col_first = 0;
+  uint16_t col_last = 0;
+  FormulaNode expression;
+};
+
+// True when `row`/`col` (ptgExp target, column in the low 14 bits) lands
+// inside the ARRAY's ref8 range.
+bool ArrayCovers(const ArrayDefinition& array, uint16_t row, uint16_t col) {
+  return row >= array.row_first && row <= array.row_last &&
+         col >= array.col_first && col <= array.col_last;
+}
+
+std::expected<model::Cell, Error> ParseFormulaCell(const Record& rec,
+                                                   FormulaState& state) {
+  auto cell = ReadCellHeader(rec.data, kFormulaHeaderSize, "FORMULA");
+  if (!cell) {
+    return cell;
+  }
+  auto formula = ParseFormula(rec.data, {});
+  if (!formula) {
+    return std::unexpected(Error{"FORMULA: " + formula.error().message});
+  }
+  // A ptgExp-only rgce marks a shared-formula member ([MS-XLS] §2.5.198.114):
+  // the expression lives in a SHRFMLA record, or an ARRAY record's shared
+  // definition when the cell belongs to an array formula, that follows.
+  if (std::holds_alternative<FormulaExp>(formula->expression.token)) {
+    state.pending = std::move(*formula);
+    state.has_pending = true;
+    state.wants_string = false;
+    return cell;  // no model::Cell yet
+  }
+  // A string cache ([MS-XLS] §2.5.267 type 3) parks the cell too: the cached
+  // text arrives in the STRING record that follows the FORMULA.
+  if (formula->result_kind == FormulaCell::ResultKind::kString) {
+    state.pending = std::move(*formula);
+    state.has_pending = true;
+    state.wants_string = true;
+    return cell;  // no model::Cell yet
+  }
+  cell->value = ToFormulaText(std::move(*formula));
+  return cell;
+}
+
+// Completes a parked ptgExp FORMULA from an ARRAY definition whose ref8
+// range covers the parked cell ([MS-XLS] §2.4.19): array-formula members
+// share the ARRAY expression instead of waiting for a SHRFMLA. nullopt when
+// no ARRAY covers the cell.
+std::optional<model::Cell> ExpandFromArray(
+    FormulaState& state, const std::vector<ArrayDefinition>& arrays) {
+  if (!state.has_pending || state.wants_string) {
+    return std::nullopt;
+  }
+  const auto* exp = std::get_if<FormulaExp>(&state.pending.expression.token);
+  if (exp == nullptr) {
+    return std::nullopt;
+  }
+  for (const ArrayDefinition& array : arrays) {
+    if (!ArrayCovers(array, exp->cell.row, exp->cell.col)) {
+      continue;
+    }
+    FormulaCell formula = std::move(state.pending);
+    state.has_pending = false;
+    formula.expression = array.expression;  // copy: members share it
+    model::Cell cell;
+    cell.row = formula.row;
+    cell.col = formula.col;
+    cell.xf_index = formula.xf_index;
+    cell.value = ToFormulaText(std::move(formula));
+    return cell;
+  }
+  return std::nullopt;
+}
+
+// Completes a parked string-cache FORMULA with the cached text from its
+// STRING record ([MS-XLS] §2.4.207). A STRING without a parked FORMULA is a
+// corruption error: per §2.4.207 the record MUST follow such a FORMULA.
+std::expected<model::Cell, Error> CompleteStringFormula(const Record& rec,
+                                                        FormulaState& state) {
+  if (!state.has_pending || !state.wants_string) {
+    return std::unexpected(
+        Error{"STRING arrives without a preceding string-cache FORMULA"});
+  }
+  if (rec.data.size() < kStringHeaderSize) {
+    return std::unexpected(Error{"STRING record too short"});
+  }
+  const uint16_t cch = base::U16(rec.data, kStringCchOffset);
+  const bool high_byte =
+      (rec.data[kStringFlagsOffset] & kLabelHighByteFlag) != 0;
+  const size_t char_bytes =
+      high_byte ? static_cast<size_t>(cch) * 2 : static_cast<size_t>(cch);
+  if (rec.data.size() - kStringCharsOffset < char_bytes) {
+    return std::unexpected(Error{"STRING characters out of bounds"});
+  }
+  const Bytes chars = rec.data.subspan(kStringCharsOffset, char_bytes);
+  FormulaCell formula = std::move(state.pending);
+  state.has_pending = false;
+  state.wants_string = false;
+  formula.string_value =
+      high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
+  model::Cell cell;
+  cell.row = formula.row;
+  cell.col = formula.col;
+  cell.xf_index = formula.xf_index;
+  cell.value = ToFormulaText(std::move(formula));
+  return cell;
+}
+
+// Parses one ARRAY record ([MS-XLS] §2.4.19) into the substream's array
+// table: ref8 (8) + grbitNotUsed (2) + cce (2) + rgce (cce).
+std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
+  if (rec.data.size() < kArrayHeaderSize) {
+    return std::unexpected(Error{"ARRAY record too short"});
+  }
+  ArrayDefinition array;
+  array.row_first = base::U16(rec.data, kRef8RowFirstOffset);
+  array.row_last = base::U16(rec.data, kRef8RowLastOffset);
+  array.col_first = base::U16(rec.data, kRef8ColFirstOffset);
+  array.col_last = base::U16(rec.data, kRef8ColLastOffset);
+  if (array.row_first > array.row_last || array.col_first > array.col_last) {
+    return std::unexpected(Error{"ARRAY range is inverted"});
+  }
+  const uint16_t cce = base::U16(rec.data, kArrayCceOffset);
+  if (rec.data.size() - kArrayRgceOffset < cce) {
+    return std::unexpected(Error{"ARRAY rgce is truncated"});
+  }
+  auto expression = ParseRpnTokens(rec.data.subspan(kArrayRgceOffset, cce));
+  if (!expression) {
+    return std::unexpected(Error{"ARRAY: " + expression.error().message});
+  }
+  array.expression = std::move(*expression);
+  return array;
+}
+
+// Completes a shared-formula member with the expression from its SHRFMLA
+// record. A SHRFMLA without a parked FORMULA is a corruption error: per
+// §2.4.232 the record MUST follow a FORMULA.
+std::expected<model::Cell, Error> ExpandSharedFormula(const Record& rec,
+                                                      FormulaState& state) {
+  if (!state.has_pending) {
+    return std::unexpected(
+        Error{"SHRFMLA arrives without a preceding FORMULA record"});
+  }
+  if (rec.data.size() < kSharedFmlaHeaderSize) {
+    return std::unexpected(Error{"SHRFMLA record too short"});
+  }
+  const uint16_t cce = base::U16(rec.data, kSharedFmlaCceOffset);
+  if (rec.data.size() - kSharedFmlaRgceOffset < cce) {
+    return std::unexpected(Error{"SHRFMLA rgce is truncated"});
+  }
+  auto expression =
+      ParseRpnTokens(rec.data.subspan(kSharedFmlaRgceOffset, cce));
+  if (!expression) {
+    return std::unexpected(Error{"SHRFMLA: " + expression.error().message});
+  }
+  FormulaCell formula = std::move(state.pending);
+  state.has_pending = false;
+  formula.expression = std::move(*expression);
+  model::Cell cell;
+  cell.row = formula.row;
+  cell.col = formula.col;
+  cell.xf_index = formula.xf_index;
+  cell.value = ToFormulaText(std::move(formula));
   return cell;
 }
 
@@ -504,8 +728,9 @@ std::expected<std::vector<model::MergeRange>, Error> ParseMergeCells(
   return ranges;
 }
 
-std::expected<void, Error> AppendCells(const Record& rec,
-                                       std::vector<model::Cell>& cells) {
+std::expected<void, Error> AppendCells(
+    const Record& rec, std::vector<model::Cell>& cells,
+    FormulaState& formula_state, const std::vector<ArrayDefinition>& arrays) {
   switch (rec.id) {
     case kRecLabelSst: {
       auto cell = ParseLabelSst(rec);
@@ -573,17 +798,68 @@ std::expected<void, Error> AppendCells(const Record& rec,
       cells.push_back(std::move(*cell));
       return {};
     }
+    case kRecFormula: {
+      auto cell = ParseFormulaCell(rec, formula_state);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      // A shared-formula member (rgce = ptgExp) parks in the formula state
+      // and is appended when its ARRAY or SHRFMLA record arrives. A member
+      // covered by an already-seen ARRAY completes immediately.
+      if (formula_state.has_pending) {
+        auto member = ExpandFromArray(formula_state, arrays);
+        if (member.has_value()) {
+          cells.push_back(std::move(*member));
+        }
+        return {};
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    case kRecString: {
+      auto cell = CompleteStringFormula(rec, formula_state);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
+    case kRecSharedFmla: {
+      auto cell = ExpandSharedFormula(rec, formula_state);
+      if (!cell) {
+        return std::unexpected(std::move(cell.error()));
+      }
+      cells.push_back(std::move(*cell));
+      return {};
+    }
     default:
       return {};
   }
 }
 
 // Appends one worksheet-substream record: geometry records (including merge
-// ranges) keep record order, cell records decode through AppendCells, and
-// unmapped records contribute nothing.
-std::expected<void, Error> AppendSheetRecord(const Record& rec,
-                                             SheetData& sheet) {
+// ranges) keep record order, cell records decode through AppendCells, ARRAY
+// records fill the substream's array table, and unmapped records contribute
+// nothing. Formula state (the parked FORMULA awaiting its completing record)
+// rides across calls.
+std::expected<void, Error> AppendSheetRecord(
+    const Record& rec, SheetData& sheet, FormulaState& formula_state,
+    std::vector<ArrayDefinition>& arrays) {
   switch (rec.id) {
+    case kRecArray: {
+      auto array = ParseArray(rec);
+      if (!array) {
+        return std::unexpected(std::move(array.error()));
+      }
+      // A ptgExp FORMULA parked by an earlier record may already be covered
+      // by this ARRAY (the ARRAY can precede or follow the master FORMULA).
+      auto member = ExpandFromArray(formula_state, arrays);
+      if (member.has_value()) {
+        sheet.cells.push_back(std::move(*member));
+      }
+      arrays.push_back(std::move(*array));
+      return {};
+    }
     case kRecColInfo: {
       auto column = ParseColInfo(rec);
       if (!column) {
@@ -633,7 +909,7 @@ std::expected<void, Error> AppendSheetRecord(const Record& rec,
       return {};
     }
     default:
-      return AppendCells(rec, sheet.cells);
+      return AppendCells(rec, sheet.cells, formula_state, arrays);
   }
 }
 
@@ -666,6 +942,8 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
   }
 
   SheetData sheet;
+  FormulaState formula_state;
+  std::vector<ArrayDefinition> arrays;
   int nested = 0;
   for (;;) {
     auto next = records.Next();
@@ -690,7 +968,7 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
     if (nested > 0) {
       continue;
     }
-    auto appended = AppendSheetRecord(rec, sheet);
+    auto appended = AppendSheetRecord(rec, sheet, formula_state, arrays);
     if (!appended) {
       return std::unexpected(std::move(appended.error()));
     }
