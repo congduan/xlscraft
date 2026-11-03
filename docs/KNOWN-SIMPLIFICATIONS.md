@@ -186,10 +186,12 @@ needs recomputation.
 ### Column and row XF styles are parsed but not written
 
 `ColInfo.ixfe` and `Row.ixfe_val` are bounds-checked against the XF collection
-and kept in the IR, but `<col style>` and `<row s customFormat>` are M4 scope,
-so column defaults and row formats do not survive conversion yet. `fBestFit`,
-`fPhonetic`, outline level and collapsed state are not modelled. A row's
-`ixfe_val` is only read when `fGhostDirty` is set, as §2.4.312 requires.
+and a non-zero index must reference a cell XF (`fStyle` 0), never a style XF
+([MS-XLS] §2.5.168 IXFCell). They are kept in the IR, but `<col style>` and
+`<row s customFormat>` are M4 scope, so column defaults and row formats do not
+survive conversion yet. `fBestFit`, `fPhonetic`, outline level and collapsed
+state are not modelled. A row's `ixfe_val` is only read when `fGhostDirty` is
+set, as §2.4.312 requires.
 
 **Plan:** M4 writes the geometry styles through the style model.
 

@@ -161,7 +161,7 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | Row too short / colMac before colMic / height out of range | `M2LayoutTest.RowTooShortIsError`, `RowColMacBeforeColMicIsError`, `RowHeightOutOfRangeIsError` |
 | DefColWidth too short / width out of range / duplicate | `M2LayoutTest.DefColWidthTooShortIsError`, `DefColWidthOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
 | DefaultRowHeight too short / height out of range / duplicate | `M2LayoutTest.DefaultRowHeightTooShortIsError`, `DefaultRowHeightOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
-| ColInfo / Row ixfe outside the XF collection | `M2LayoutTest.ColumnInfoXfIndexOutOfRangeIsError`, `RowXfIndexOutOfRangeIsError` |
+| ColInfo / Row ixfe outside the XF collection or pointing at a style XF | `M2LayoutTest.ColumnInfoXfIndexOutOfRangeIsError`, `RowXfIndexOutOfRangeIsError`, `ColumnInfoXfIndexReferencingStyleXfIsError`, `RowXfIndexReferencingStyleXfIsError` |
 | MergeCells too short / truncated Ref8 array / inverted range / column outside A..IV / `cmcs` > 1026 | `M2MergedTest.MergeCellsTooShortIsError`, `MergeCellsTruncatedRangeArrayIsError`, `MergeCellsInvertedRowRangeIsError`, `MergeCellsInvertedColumnRangeIsError`, `MergeCellsColumnOutsideGridIsError`, `MergeCellsRangeCountAboveLimitIsError` |
 | Inverted merge range in the IR (writer) | `M2MergedTest.RejectsInvertedMergeRangeInTheIr` |
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |

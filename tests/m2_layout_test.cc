@@ -247,6 +247,33 @@ TEST(M2LayoutTest, RowXfIndexOutOfRangeIsError) {
       << workbook.error().message;
 }
 
+TEST(M2LayoutTest, ColumnInfoXfIndexReferencingStyleXfIsError) {
+  // ColInfo.ixfe is an IXFCell ([MS-XLS] §2.5.168): a non-zero index MUST
+  // reference a cell XF, never a style XF.
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0));        // cell XF, index 0
+  Rec(globals, kRecXf, XfPayload(0, 0, true));  // style XF, index 1
+  auto workbook =
+      ParseOneSheet({{kRecColInfo, ColInfoPayload(0, 0, 256, 1)}}, globals);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("COLINFO ixfe references a style XF"),
+            std::string::npos)
+      << workbook.error().message;
+}
+
+TEST(M2LayoutTest, RowXfIndexReferencingStyleXfIsError) {
+  // Row.ixfe_val has the same IXFCell semantics as ColInfo.ixfe.
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0));        // cell XF, index 0
+  Rec(globals, kRecXf, XfPayload(0, 0, true));  // style XF, index 1
+  auto workbook =
+      ParseOneSheet({{kRecRow, RowPayload(0, 300, 1, kRowFormatted)}}, globals);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("ROW ixfe references a style XF"),
+            std::string::npos)
+      << workbook.error().message;
+}
+
 TEST(M2LayoutTest, DefColWidthTooShortIsError) {
   auto workbook = ParseOneSheet({{kRecDefColWidth, Bytes{}}});
   ASSERT_FALSE(workbook.has_value());

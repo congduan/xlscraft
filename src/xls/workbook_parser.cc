@@ -431,19 +431,29 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
         }
       }
     }
-    // ColInfo.ixfe and Row.ixfe_val are IXFCell indexes too. The column and
-    // row defaults are only bounds-checked: real producers store the default
-    // cell format (15) there even when it is a style XF, and geometry styles
-    // are not written yet (M4).
+    // ColInfo.ixfe and Row.ixfe_val are IXFCell indexes too ([MS-XLS]
+    // §2.5.168). Both are bounds-checked, and a non-zero value must point at
+    // a cell XF; style XFs are not valid geometry formats. Rows only carry a
+    // meaningful index when fGhostDirty is set.
     if (!workbook->styles.xfs.empty()) {
       for (const model::ColumnInfo& column : data->columns) {
         if (column.xf_index >= workbook->styles.xfs.size()) {
           return std::unexpected(Error{"COLINFO XF index is out of range"});
         }
+        if (column.xf_index != 0 &&
+            workbook->styles.xfs[column.xf_index].is_style) {
+          return std::unexpected(Error{"COLINFO ixfe references a style XF"});
+        }
       }
       for (const model::RowInfo& row : data->rows) {
-        if (row.formatted && row.xf_index >= workbook->styles.xfs.size()) {
+        if (!row.formatted) {
+          continue;
+        }
+        if (row.xf_index >= workbook->styles.xfs.size()) {
           return std::unexpected(Error{"ROW XF index is out of range"});
+        }
+        if (row.xf_index != 0 && workbook->styles.xfs[row.xf_index].is_style) {
+          return std::unexpected(Error{"ROW ixfe references a style XF"});
         }
       }
     }
