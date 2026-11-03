@@ -77,7 +77,7 @@ Every implemented record has a `kRecXxx` constant in
 | Row — `fUnsynced` → `customHeight`, `fDyZero` → `hidden` | 0x0208 | §2.4.312 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
 | Row — `ixfe_val` ignored unless `fGhostDirty` | 0x0208 | §2.4.312 | ✅ | `IgnoresRowXfWhenNotFormatted` |
 | `<row r ht customHeight hidden>` | — | ECMA-376 §18.3.1.73 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells`, `WritesAutoRowHeightWhenDiffersFromDefault`, `OmitsRowHeightWhenEqualsDefault` |
-| DefColWidth → `sheetFormatPr/@defaultColWidth` | 0x0055 | §2.4.89 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |
+| DefColWidth → `sheetFormatPr/@defaultColWidth` | 0x0055 | §2.4.89 | ◐ | `DecodesDefaultGeometry`, `WritesSheetFormatPr`; emitted only when DEFAULTROWHEIGHT exists, see KNOWN-SIMPLIFICATIONS |
 | DefaultRowHeight → `sheetFormatPr/@defaultRowHeight` | 0x0225 | §2.4.87 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |
 | DefaultRowHeight — `fDyZero` → `zeroHeight`, `fUnsynced` → `customHeight` | 0x0225 | §2.4.87 | ✅ | `DefaultRowHeightZeroHeightKeepsUnhiddenHeight`, `WritesZeroHeightAndCustomDefault` |
 | Geometry records support rows without cells | — | ECMA-376 §18.3.1.73 | ✅ | `WritesHiddenRowWithoutCells` |
