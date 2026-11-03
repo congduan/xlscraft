@@ -71,7 +71,7 @@ compatibility, matching Excel's own behaviour).
 | Formulas | 0x0006 + RPN ptg stream | parsed to AST in model; shared formulas 0x04BC; array 0x0221 |
 | Styles | XF 0x00E0, FONT 0x0031, FORMAT 0x041E, PALETTE 0x0052, fills/borders via XF subfields | mapping to SpreadsheetML numFmt/fill/border ids |
 | Merged cells | MERGEDCELLS 0x00E5 | range list |
-| Column/row geometry | COLINFO 0x007D, ROW 0x0208 | width in 1/256 char units → model uses char-width; row height in twips |
+| Column/row geometry | COLINFO 0x007D, ROW 0x0208, DEFCOLWIDTH 0x0055, DEFAULTROWHEIGHT 0x0225 | width kept in 1/256 character units; row height in twips → points at write time |
 | Page setup | 0x00A1/0x015F/... | deferred to M4 |
 | Encryption | FILEPASS 0x002F | BIFF8 RC4 CryptoAPI; XOR (BIFF5-style) rejected with explicit message. M6. |
 
@@ -154,7 +154,9 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   palette colours and the remaining effects are M4
 - ☐ fills / borders / alignment / protection
 - ☐ palette colours
-- ☐ column widths / row heights
+- ✅ column widths (COLINFO) and row heights (ROW) → `<cols>` / `<row>`;
+  default width/height → `<sheetFormatPr>` (M2 batch 4). Geometry styles
+  (`<col style>`, `<row s>`) are M4.
 
 ### 6.5 Robustness
 - ☐ deterministic fuzz (record mutation)

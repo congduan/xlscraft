@@ -166,3 +166,59 @@ default cell format lives at index 15; index 0 is reserved by the spec, not
 "the Normal style".)
 
 **Plan:** permanent; real producers do not attach formatting to ixfe 0.
+
+## Column and row geometry (M2 batch 4, 2026-11-03)
+
+### Widths and heights need no metric normalization
+
+`ColInfo.coldx` is in 1/256th of a character width ([MS-XLS] §2.4.53) and is
+divided by 256 to produce `<col width>`; `Row.miyRw` and `DefaultRowHeight`
+are in twips (§2.4.312, §2.4.87) and divided by 20 for `ht` and
+`defaultRowHeight`. No pixel rounding or maximum-digit-width adjustment is
+applied: the BIFF8 field already stores the width Excel computed, and both
+formats use the same character-width unit. `customWidth` is written only from
+`fUserSet`; Excel may also set it after a best-fit calculation, which is not
+mirrored.
+
+**Plan:** permanent; revisit only if a corpus shows a producer whose `coldx`
+needs recomputation.
+
+### Column and row XF styles are parsed but not written
+
+`ColInfo.ixfe` and `Row.ixfe_val` are bounds-checked against the XF collection
+and kept in the IR, but `<col style>` and `<row s customFormat>` are M4 scope,
+so column defaults and row formats do not survive conversion yet. `fBestFit`,
+`fPhonetic`, outline level and collapsed state are not modelled. A row's
+`ixfe_val` is only read when `fGhostDirty` is set, as §2.4.312 requires.
+
+**Plan:** M4 writes the geometry styles through the style model.
+
+### Default column width alone is dropped
+
+`<sheetFormatPr>` requires `defaultRowHeight` (ECMA-376 §18.3.1.87). A stream
+that carries `DefColWidth` without `DefaultRowHeight` therefore produces no
+`sheetFormatPr` and loses `defaultColWidth`; `DefaultRowHeight` with
+`fDyZero = 0` always supplies the required attribute. `fExAsc`/`fExDsc` and
+the thick-border flags of `DefaultRowHeight` have no M2 mapping.
+
+**Plan:** M4; real producers write both records.
+
+### Overlapping ColInfo ranges are emitted in record order
+
+Each `ColInfo` record becomes its own `<col>` element in record order without
+merging overlapping or adjacent ranges. Excel writes ranges in ascending,
+non-overlapping order, so a conforming file is unaffected; a hand-crafted
+stream with overlaps relies on the consumer's last-match rule.
+
+**Plan:** permanent compatibility rule unless a corpus exposes overlaps.
+
+### Row and default heights outside the spec range are rejected
+
+`Row.miyRw` MUST be 2..8192 twips and `DefaultRowHeight` MUST be 1..8179 (or 0
+when `fDyZero` is set). Values outside those ranges fail the conversion with
+"ROW height is outside the BIFF8 range" or "DEFAULTROWHEIGHT height is outside
+the BIFF8 range" rather than producing an out-of-range `ht`.
+
+**Plan:** permanent robustness rule; widen only if a real producer writes
+such values.
+

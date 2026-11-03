@@ -66,6 +66,22 @@ Every implemented record has a `kRecXxx` constant in
 | IXFCell array (one u16 per column) | — | §2.5.168 | ✅ | `DecodesMulBlankIntoOneCellPerEntry`, `MulBlankColLastMismatchIsError` |
 | Styled blank `<c r=".." s=".."/>` | — | ECMA-376 §18.3.1.4 | ✅ | `M2XlsxTest.WritesStyledBlankPlaceholder`, `SkipsBlankCellWithDefaultXfOrNoStyles`, `ConvertsBlankWorkbookEndToEnd` |
 
+## Column and row geometry (M2 batch 4)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| ColInfo — `colFirst` / `colLast` / `coldx` / `ixfe` | 0x007D | §2.4.53 | ✅ | `M2LayoutTest.DecodesColumnInfo` |
+| ColInfo — `fHidden` / `fUserSet` → `hidden` / `customWidth` | 0x007D | §2.4.53 | ✅ | `DecodesColumnInfo`, `WritesColumnWidthAndFlags`, `WritesHiddenColumn` |
+| `<col min max width>` (1/256 character units) | — | ECMA-376 §18.3.1.13 | ✅ | `WritesColumnWidthAndFlags`, `ConvertsLayoutWorkbookEndToEnd` |
+| Row — `rw` / `miyRw` / `ixfe_val` | 0x0208 | §2.4.312 | ✅ | `M2LayoutTest.DecodesRowHeightAndFlags` |
+| Row — `fUnsynced` → `customHeight`, `fDyZero` → `hidden` | 0x0208 | §2.4.312 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
+| Row — `ixfe_val` ignored unless `fGhostDirty` | 0x0208 | §2.4.312 | ✅ | `IgnoresRowXfWhenNotFormatted` |
+| `<row r ht customHeight hidden>` | — | ECMA-376 §18.3.1.73 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
+| DefColWidth → `sheetFormatPr/@defaultColWidth` | 0x0055 | §2.4.89 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |
+| DefaultRowHeight → `sheetFormatPr/@defaultRowHeight` | 0x0225 | §2.4.87 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |
+| DefaultRowHeight — `fDyZero` → `zeroHeight`, `fUnsynced` → `customHeight` | 0x0225 | §2.4.87 | ✅ | `DefaultRowHeightZeroHeightKeepsUnhiddenHeight`, `WritesZeroHeightAndCustomDefault` |
+| Geometry records support rows without cells | — | ECMA-376 §18.3.1.73 | ✅ | `WritesHiddenRowWithoutCells` |
+
 ## Styles (M2 batch 2)
 
 | Record / feature | Id | Spec | Status | Test / notes |
@@ -94,7 +110,9 @@ no-`s`-attribute rule while styles are still unmapped. M2 batch 2 adds
 `<fonts>`, `cellXfs`, and the `s="<ixfe>"` attribute on every cell once the
 workbook carries style records. M2 batch 3 adds `t="inlineStr"` cells for
 `Label` and empty `<c r=".." s=".."/>` placeholders for styled `Blank`/
-`MulBlank` records.
+`MulBlank` records. M2 batch 4 adds `sheetFormatPr`, `<cols>` and row
+attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
+`DefColWidth` and `DefaultRowHeight`.
 
 ## Robustness cases
 
@@ -129,6 +147,11 @@ workbook carries style records. M2 batch 3 adds `t="inlineStr"` cells for
 | MulBlank record too short / truncated IXFCell array | `M2CellTest.MulBlankTooShortIsError`, `MulBlankTruncatedArrayIsError` |
 | MulBlank colLast disagrees with the IXFCell count | `M2CellTest.MulBlankColLastMismatchIsError` |
 | MulBlank column outside A..IV | `M2CellTest.MulBlankColumnOutsideGridIsError` |
+| ColInfo too short / colLast before colFirst / column outside A..IV | `M2LayoutTest.ColumnInfoTooShortIsError`, `ColumnInfoColLastBeforeFirstIsError`, `ColumnInfoColumnOutsideGridIsError` |
+| Row too short / colMac before colMic / height out of range | `M2LayoutTest.RowTooShortIsError`, `RowColMacBeforeColMicIsError`, `RowHeightOutOfRangeIsError` |
+| DefColWidth too short / width out of range / duplicate | `M2LayoutTest.DefColWidthTooShortIsError`, `DefColWidthOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
+| DefaultRowHeight too short / height out of range / duplicate | `M2LayoutTest.DefaultRowHeightTooShortIsError`, `DefaultRowHeightOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
+| ColInfo / Row ixfe outside the XF collection | `M2LayoutTest.ColumnInfoXfIndexOutOfRangeIsError`, `RowXfIndexOutOfRangeIsError` |
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
 | All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
