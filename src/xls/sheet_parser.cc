@@ -138,6 +138,19 @@ constexpr uint16_t kDefaultRowMaxHeight = 8179;
 constexpr size_t kDefColWidthSize = 2;
 constexpr uint16_t kDefColWidthMax = 255;
 
+// MergeCells ([MS-XLS] §2.4.168): cmcs (2), then one Ref8 ([MS-XLS]
+// §2.5.208) per range: rwFirst, rwLast, colFirst, colLast (2 bytes each).
+// Both dimensions are zero-based and inclusive. A record carries at most
+// 1026 ranges; larger merge sets are split across adjacent records.
+constexpr size_t kMergeCellsHeaderSize = 2;
+constexpr size_t kMergeCellsCountOffset = 0;
+constexpr size_t kRef8Size = 8;
+constexpr size_t kRef8RowFirstOffset = 0;
+constexpr size_t kRef8RowLastOffset = 2;
+constexpr size_t kRef8ColFirstOffset = 4;
+constexpr size_t kRef8ColLastOffset = 6;
+constexpr uint16_t kMergeCellsMaxRanges = 1026;
+
 std::expected<model::Cell, Error> ReadCellHeader(Bytes data, size_t minimum,
                                                  const char* record_name) {
   if (data.size() < minimum) {
@@ -430,6 +443,50 @@ std::expected<uint16_t, Error> ParseDefColWidth(const Record& rec) {
   return width;
 }
 
+// MergeCells ([MS-XLS] §2.4.168): cmcs specifies how many Ref8 ranges
+// follow; trailing bytes after the array are ignored like the other
+// fixed-layout records. Excel splits a merge set larger than 1026 ranges
+// across adjacent records, which AppendSheetRecord accumulates into the same
+// list.
+std::expected<std::vector<model::MergeRange>, Error> ParseMergeCells(
+    const Record& rec) {
+  if (rec.data.size() < kMergeCellsHeaderSize) {
+    return std::unexpected(Error{"MERGEDCELLS record too short"});
+  }
+  const uint16_t count = base::U16(rec.data, kMergeCellsCountOffset);
+  if (count > kMergeCellsMaxRanges) {
+    return std::unexpected(Error{"MERGEDCELLS range count exceeds 1026"});
+  }
+  if (rec.data.size() - kMergeCellsHeaderSize <
+      static_cast<size_t>(count) * kRef8Size) {
+    return std::unexpected(Error{"MERGEDCELLS range array is truncated"});
+  }
+  std::vector<model::MergeRange> ranges;
+  ranges.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const size_t at = kMergeCellsHeaderSize + i * kRef8Size;
+    model::MergeRange range;
+    range.row_first = base::U16(rec.data, at + kRef8RowFirstOffset);
+    range.row_last = base::U16(rec.data, at + kRef8RowLastOffset);
+    range.col_first = base::U16(rec.data, at + kRef8ColFirstOffset);
+    range.col_last = base::U16(rec.data, at + kRef8ColLastOffset);
+    if (range.row_first > range.row_last) {
+      return std::unexpected(Error{"MERGEDCELLS row range is inverted"});
+    }
+    if (range.col_first > range.col_last) {
+      return std::unexpected(Error{"MERGEDCELLS column range is inverted"});
+    }
+    // Colx ([MS-XLS] §2.5.54) permits 0x00FF as the "all columns" sentinel,
+    // so the BIFF8 A..IV grid is the upper bound for either endpoint.
+    if (range.col_first > kMaxCol || range.col_last > kMaxCol) {
+      return std::unexpected(
+          Error{"MERGEDCELLS column is outside the BIFF8 grid"});
+    }
+    ranges.push_back(range);
+  }
+  return ranges;
+}
+
 std::expected<void, Error> AppendCells(const Record& rec,
                                        std::vector<model::Cell>& cells) {
   switch (rec.id) {
@@ -504,9 +561,9 @@ std::expected<void, Error> AppendCells(const Record& rec,
   }
 }
 
-// Appends one worksheet-substream record: geometry records keep record order,
-// cell records decode through AppendCells, and unmapped records contribute
-// nothing.
+// Appends one worksheet-substream record: geometry records (including merge
+// ranges) keep record order, cell records decode through AppendCells, and
+// unmapped records contribute nothing.
 std::expected<void, Error> AppendSheetRecord(const Record& rec,
                                              SheetData& sheet) {
   switch (rec.id) {
@@ -535,6 +592,16 @@ std::expected<void, Error> AppendSheetRecord(const Record& rec,
         return std::unexpected(std::move(width.error()));
       }
       sheet.default_col_width = *width;
+      return {};
+    }
+    case kRecMergeCells: {
+      auto ranges = ParseMergeCells(rec);
+      if (!ranges) {
+        return std::unexpected(std::move(ranges.error()));
+      }
+      sheet.merges.insert(sheet.merges.end(),
+                          std::make_move_iterator(ranges->begin()),
+                          std::make_move_iterator(ranges->end()));
       return {};
     }
     case kRecDefaultRowHeight: {

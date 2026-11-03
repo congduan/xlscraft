@@ -57,4 +57,10 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m2_layout_test)
+
+  add_executable(m2_merged_test m2_merged_test.cc)
+  target_link_libraries(m2_merged_test
+                        PRIVATE xlscraft_xls xlscraft_xlsx miniz
+                                GTest::gtest_main)
+  gtest_discover_tests(m2_merged_test)
 endif()

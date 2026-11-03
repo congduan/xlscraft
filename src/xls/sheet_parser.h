@@ -27,13 +27,14 @@
 namespace xlscraft::xls {
 
 // Everything a worksheet substream contributes to the IR: cells plus the
-// column/row geometry records. `columns` and `rows` keep record order because
-// overlapping ColInfo ranges and repeated Row records are resolved by the
-// writer (last record wins), matching Excel.
+// column/row geometry and merged-cell records. `columns` and `rows` keep
+// record order because overlapping ColInfo ranges and repeated Row records
+// are resolved by the writer (last record wins), matching Excel.
 struct SheetData {
   std::vector<model::Cell> cells;
   std::vector<model::ColumnInfo> columns;
   std::vector<model::RowInfo> rows;
+  std::vector<model::MergeRange> merges;
   std::optional<uint16_t> default_col_width;
   std::optional<model::DefaultRowHeight> default_row_height;
 };
@@ -42,7 +43,8 @@ struct SheetData {
 // lbPlyPos ([MS-XLS] §2.4.28). The substream runs from its BOF to the matching
 // EOF; BOF..EOF substreams nested inside it (embedded charts) are skipped.
 // Cell records become cells; ColInfo, Row, DefColWidth and DefaultRowHeight
-// become geometry. Records not yet mapped are skipped.
+// become geometry; MergeCells ranges accumulate in record order. Records not
+// yet mapped are skipped.
 std::expected<SheetData, Error> ParseSheet(base::Bytes stream, uint32_t offset);
 
 }  // namespace xlscraft::xls

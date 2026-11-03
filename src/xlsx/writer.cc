@@ -213,6 +213,14 @@ std::string CellReference(const model::Cell& cell) {
   return ColumnName(cell.col) + std::to_string(cell.row + 1);
 }
 
+// ECMA-376 §18.3.1.54 mergeCell/@ref: first corner ":" last corner, both in
+// A1 notation. Ref8 endpoints are inclusive, so no +1 is applied to the last
+// row or column.
+std::string MergeReference(const model::MergeRange& merge) {
+  return ColumnName(merge.col_first) + std::to_string(merge.row_first + 1) +
+         ":" + ColumnName(merge.col_last) + std::to_string(merge.row_last + 1);
+}
+
 // SpreadsheetML stores a number as text inside <v>. std::format's default
 // floating-point format is the shortest decimal that round-trips, which is
 // what Excel itself writes. Zero is normalized so -0 never reaches the file.
@@ -325,6 +333,22 @@ std::expected<void, Error> ValidateStyles(const model::Workbook& workbook) {
         if (cell.xf_index >= styles.xfs.size()) {
           return std::unexpected(Error{"cell XF index is out of range"});
         }
+      }
+    }
+  }
+  return {};
+}
+
+// Rejects merge ranges whose endpoints are inverted; such a range would
+// render as "B2:A1", which no SpreadsheetML consumer accepts. The parser
+// already enforces [MS-XLS] §2.5.208 ordering, so this only guards an IR
+// assembled directly.
+std::expected<void, Error> ValidateMerges(const model::Workbook& workbook) {
+  for (const model::SheetEntry& sheet : workbook.sheets) {
+    for (const model::MergeRange& merge : sheet.merges) {
+      if (merge.row_first > merge.row_last ||
+          merge.col_first > merge.col_last) {
+        return std::unexpected(Error{"merge range is inverted"});
       }
     }
   }
@@ -760,6 +784,18 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       }
     }
   }
+
+  // mergeCells follows sheetData in the ECMA-376 worksheet element sequence
+  // (§18.3.1.55). Ranges keep record order; CellReference's 1-based A1 form
+  // is reused through MergeReference.
+  if (!sheet.merges.empty()) {
+    pugi::xml_node merges = root.append_child("mergeCells");
+    Attr(merges, "count", std::to_string(sheet.merges.size()));
+    for (const model::MergeRange& merge : sheet.merges) {
+      pugi::xml_node node = merges.append_child("mergeCell");
+      Attr(node, "ref", MergeReference(merge));
+    }
+  }
   return Serialize(document);
 }
 
@@ -809,6 +845,10 @@ std::expected<std::vector<uint8_t>, Error> Write(
   auto validated = ValidateStyles(workbook);
   if (!validated) {
     return std::unexpected(std::move(validated.error()));
+  }
+  auto merged = ValidateMerges(workbook);
+  if (!merged) {
+    return std::unexpected(std::move(merged.error()));
   }
   const bool has_styles = HasStyles(workbook);
 

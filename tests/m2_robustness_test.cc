@@ -45,6 +45,7 @@ bool IsDecodedSheetRecord(uint16_t id) {
     case kRecRow:
     case kRecDefColWidth:
     case kRecDefaultRowHeight:
+    case kRecMergeCells:
       return true;
     default:
       return false;

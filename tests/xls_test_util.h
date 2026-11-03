@@ -15,6 +15,7 @@
 #ifndef TESTS_XLS_TEST_UTIL_H_
 #define TESTS_XLS_TEST_UTIL_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -368,6 +369,22 @@ inline Bytes DefaultRowHeightPayload(uint16_t height_twips,
   Bytes payload;
   Put16(payload, grbit);
   Put16(payload, height_twips);
+  return payload;
+}
+
+// MergeCells ([MS-XLS] §2.4.168): cmcs (2), then one Ref8 ([MS-XLS]
+// §2.5.208) per range: rwFirst, rwLast, colFirst, colLast. Both dimensions
+// are zero-based and inclusive.
+inline Bytes MergeCellsPayload(
+    const std::vector<std::array<uint16_t, 4>>& ranges) {
+  Bytes payload;
+  Put16(payload, static_cast<uint16_t>(ranges.size()));
+  for (const std::array<uint16_t, 4>& range : ranges) {
+    Put16(payload, range[0]);
+    Put16(payload, range[1]);
+    Put16(payload, range[2]);
+    Put16(payload, range[3]);
+  }
   return payload;
 }
 

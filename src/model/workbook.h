@@ -153,6 +153,17 @@ struct RowInfo {
   bool formatted = false;      // fGhostDirty
 };
 
+// Ref8 ([MS-XLS] §2.5.208): a rectangular range of cells, zero-based and
+// inclusive in both dimensions. One MergeCells record holds up to 1026 of
+// these ([MS-XLS] §2.4.168); the writer renders each as an ECMA-376
+// `mergeCell/@ref` such as "A1:B2".
+struct MergeRange {
+  uint16_t row_first = 0;  // rwFirst.rw
+  uint16_t row_last = 0;   // rwLast.rw
+  uint16_t col_first = 0;  // colFirst.col
+  uint16_t col_last = 0;   // colLast.col
+};
+
 // DefaultRowHeight ([MS-XLS] §2.4.87): the default height of empty rows.
 // With `zero_height` the record's height field is miyRwHidden, the height to
 // restore when the row is unhidden.
@@ -170,10 +181,11 @@ struct SheetEntry {
   uint32_t boundsheet_pos;  // lbPlyPos: stream offset of the sheet's BOF
   SheetVisibility visibility = SheetVisibility::kVisible;
   SheetType type = SheetType::kWorksheet;
-  std::vector<Cell> cells;                    // decoded cells in record order
-  std::vector<ColumnInfo> columns;            // ColInfo records in record order
-  std::vector<RowInfo> rows;                  // Row records in record order
-  std::optional<uint16_t> default_col_width;  // DefColWidth, chars
+  std::vector<Cell> cells;          // decoded cells in record order
+  std::vector<ColumnInfo> columns;  // ColInfo records in record order
+  std::vector<RowInfo> rows;        // Row records in record order
+  std::vector<MergeRange> merges;   // MergeCells ranges in record order
+  std::optional<uint16_t> default_col_width;           // DefColWidth, chars
   std::optional<DefaultRowHeight> default_row_height;  // DefaultRowHeight
 };
 

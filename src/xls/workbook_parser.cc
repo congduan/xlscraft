@@ -450,6 +450,7 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
     sheet.cells = std::move(data->cells);
     sheet.columns = std::move(data->columns);
     sheet.rows = std::move(data->rows);
+    sheet.merges = std::move(data->merges);
     sheet.default_col_width = data->default_col_width;
     sheet.default_row_height = data->default_row_height;
   }
