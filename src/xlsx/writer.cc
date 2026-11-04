@@ -895,8 +895,8 @@ void AppendBorderEdge(pugi::xml_node border, const char* name, uint8_t style,
 void AppendBorder(pugi::xml_node borders, const BorderKey& key,
                   const model::Workbook& workbook) {
   pugi::xml_node border = borders.append_child("border");
-  // ECMA-376 §18.8.19: the diagonal direction attributes live on the border
-  // element and are written only when true.
+  // ECMA-376 §18.8.4 (border) / §18.8.13 (diagonal): the diagonal direction
+  // attributes live on the border element and are written only when true.
   if (key.diag_up) {
     Attr(border, "diagonalUp", "1");
   }

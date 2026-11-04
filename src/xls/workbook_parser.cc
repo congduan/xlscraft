@@ -323,9 +323,10 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
       (border_colors & kXfDiagColorMask) >> kXfDiagColorShift));
   xf.border.diag_style = BorderStyleOrNone(
       (border_colors & kXfDiagStyleMask) >> kXfDiagStyleShift, diagnostics);
-  xf.border.applied = xf.border.left_style != 0 || xf.border.right_style != 0 ||
-                      xf.border.top_style != 0 || xf.border.bottom_style != 0 ||
-                      xf.border.diag_style != 0;
+  xf.border.applied =
+      xf.border.left_style != 0 || xf.border.right_style != 0 ||
+      xf.border.top_style != 0 || xf.border.bottom_style != 0 ||
+      (xf.border.diag_style != 0 && (xf.border.diag_up || xf.border.diag_down));
 
   xf.fill.pattern = static_cast<uint8_t>((border_colors & kXfFillPatternMask) >>
                                          kXfFillPatternShift);
