@@ -65,6 +65,12 @@ bool IsGlobalsRecord(uint16_t id) {
     case kRecFont:
     case kRecFormat:
     case kRecXf:
+    case kRecWindow1:
+    case kRecDate1904:
+    case kRecLbl:
+    case kRecStyle:
+    case kRecPalette:
+    case kRecFnGroupCount:
       return true;
     default:
       return false;

@@ -83,4 +83,10 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_cfb xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m3_e2e_test)
+
+  add_executable(m4_globals_test m4_globals_test.cc)
+  target_link_libraries(m4_globals_test
+                        PRIVATE xlscraft_xls xlscraft_xlsx miniz
+                                GTest::gtest_main)
+  gtest_discover_tests(m4_globals_test)
 endif()
