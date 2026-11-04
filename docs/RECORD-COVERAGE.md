@@ -100,7 +100,7 @@ Every implemented record has a `kRecXxx` constant in
 | RPN ptgInt / ptgNum | — | §2.5.198.103, §2.5.198.104 | ✅ | `M3RpnTest.ParsesIntegerLiteral`, `ParsesFloatLiteral` |
 | RPN ptgStr — compressed + UTF-16 (`fHighByte`) | — | §2.5.198.113 | ✅ | `M3RpnTest.ParsesStringLiteral`, `ParsesUtf16StringLiteral` |
 | RPN ptgBool / ptgErr / ptgMiss | — | §2.5.198.109–.111 | ✅ | `M3RpnTest.ParsesBooleanAndErrorLiterals` |
-| RPN ptgRef(V/A) / ptgArea(V/A) — relative/absolute bits | — | §2.5.198.34–.37, §2.5.198.114 variants | ✅ | `M3RpnTest.ParsesCellReference`, `ParsesAbsoluteReference`, `ParsesAreaReference` |
+| RPN ptgRef(V/A) / ptgArea(V/A) — relative/absolute bits | — | §2.5.198.34–.37, §2.5.198.105 | ✅ | `M3RpnTest.ParsesCellReference`, `ParsesAbsoluteReference`, `ParsesAreaReference`; RgceArea stores rowFirst/rowLast then columnFirst/columnLast (not interleaved halves), and the LibreOffice source-CSV gate catches an inverted order (`M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook`) |
 | RPN binary operators (ptgAdd + ptg class bits 0x20/0x40/0x60) | — | §2.5.198.25 | ✅ | `M3RpnTest.ParsesAddition` |
 | RPN unary minus / parentheses | — | §2.5.198.28/.29, §2.5.198.30/.31 | ✅ | `M3RpnTest.UnaryMinusReducesOneOperand` |
 | RPN ptgFunc(Var) + function name table | — | §2.5.198.130–.133 | ✅ | `M3RpnTest.ParsesSumFunction`; unknown iftab → `FN<index>` placeholder (`UnknownFunctionGetsPlaceholderName`), see KNOWN-SIMPLIFICATIONS |
