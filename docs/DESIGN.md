@@ -129,6 +129,14 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ SST shared strings with continue chains (rich runs and phonetic data
   skipped, docs/KNOWN-SIMPLIFICATIONS.md)
 - ✅ code page (CODEPAGE 0x0042) → charset decode (globals + sheet names)
+- ✅ WINDOW1 0x003D → `<bookViews>/<workbookView>` (twips geometry, view
+  flags, active/first tab; M4 batch A)
+- ✅ DATE1904 0x0022 → `workbookPr/@date1904` (M4 batch A)
+- ◐ defined names (LBL 0x0018) → `<definedNames>`; formula text reuses the
+  RPN layer, names that need ptgRef3d are skipped and counted
+- ◐ external references (SupBook/ExternSheet/ExternName) skipped with a
+  counter; WriteAccess/XCT/CRN/FileSharing/MsoDrawingGroup recognized and
+  deliberately not mapped (M4 batch A)
 
 ### 6.3 Cells
 - ✅ LABELSST (0x00FD) → shared-string cell (M1)
@@ -162,8 +170,11 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ FORMAT number format strings (custom `<numFmt>`, ECMA-376 built-in table)
 - ◐ FONT basics (name, height, weight/bold, italic, underline, strikeout);
   palette colours and the remaining effects are M4
+- ◐ STYLE 0x0293 → `<cellStyles>` names (user and built-in); the XF link
+  collapses to Normal (M4 batch A, KNOWN-SIMPLIFICATIONS)
+- ✅ PALETTE 0x0092 → `<colors>/<indexedColors>` overrides for indexes 8..63
+  (M4 batch A)
 - ☐ fills / borders / alignment / protection
-- ☐ palette colours
 - ✅ column widths (COLINFO) and row heights (ROW) → `<cols>` / `<row>`;
   default width/height → `<sheetFormatPr>` (M2 batch 4). Geometry styles
   (`<col style>`, `<row s>`) are M4.

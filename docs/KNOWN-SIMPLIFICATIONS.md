@@ -322,3 +322,53 @@ without a preceding FORMULA is still a hard error.
 **Plan:** keep the warning path; cross-sheet shared definitions are outside
 the BIFF8 model used here.
 
+
+## Workbook globals (M4 batch A, 2026-11-04)
+
+### Defined names that reference other sheets are dropped
+
+Lbl (0x0018) names are rendered to `<definedNames>` only when their
+NameParsedFormula uses tokens the M3 RPN layer already understands. The
+common case — `Sheet2!$A$1`, encoded as PtgRef3d — is not implemented yet,
+so those names are skipped and counted in
+`Workbook::diagnostics.skipped_defined_names`. Built-in names (`fBuiltin`,
+for example Print_Area) are skipped the same way because their name field is
+an index, not a string.
+
+**Plan:** add PtgRef3d/PtgArea3d/PtgNameX (with ExternSheet resolution) to
+the RPN layer, then resolve built-in name indexes.
+
+### Named styles lose their XF reference
+
+STYLE (0x0293) names are emitted as `<cellStyles>` entries with
+`xfId="0"`, the single implicit Normal cell-style XF. The BIFF `ixfe` points
+into the XF collection that this converter writes verbatim as `cellXfs`;
+using it as a `cellStyleXfs` index would reference the wrong table, so the
+name survives and the formatting link collapses to Normal.
+
+**Plan:** split style XFs from cell XFs and emit the real `cellStyleXfs`
+table in M4.
+
+### External workbook links are dropped by design
+
+SupBook 0x01AE, ExternSheet 0x0017 and ExternName 0x0023 describe links into
+other workbooks. The converter writes last-calculated values, not links, so
+these records are skipped as a group and counted in
+`Workbook::diagnostics.external_link_records`. The linked formulas
+themselves already fall back to their cached value (M3).
+
+### Recognizing records that carry no IR
+
+WriteAccess 0x005C, XCT 0x0059, CRN 0x005A, FileSharing 0x005B,
+MsoDrawingGroup 0x00EB and HLink 0x01B8 are recognized so they do not show
+up as unknown records, but they are deliberately not mapped. HLink is
+worksheet-level and belongs to M4 batch B. Unknown globals records are
+aggregated in `Workbook::diagnostics.unknown_records` instead of producing
+one warning per record, which would be unbounded on hostile input.
+
+### The palette always writes 64 indexed colours
+
+PALETTE (0x0092) holds 56 colours that replace indexed colours 8..63.
+SpreadsheetML's `<indexedColors>` replaces the whole table, so the writer
+emits all 64 entries: the fixed system colours 0..7, the BIFF8 default
+palette, and the workbook's overrides on top.

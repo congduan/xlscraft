@@ -115,6 +115,31 @@ Every implemented record has a `kRecXxx` constant in
 | SharedFmla — ref8 range + cce + rgce | 0x04BC | §2.4.232 | ✅ | `M3SharedTest.RelocatesRelativeReferencesForMembers`, `AbsoluteHalfIsNotShifted`, `ShiftsBothAxesAcrossAColumnRange`; inverted ranges and truncated rgce rejected (`SharedFmlaRgceTruncatedIsError`, `SharedFmlaWithoutFormulaIsError`) |
 | ptgExp — member resolves against its SHRFMLA master | — | §2.5.198.114 | ✅ | Each relative reference half shifts by the member's offset from the master; absolute halves stay put. A missing definition keeps the master A1 reference as text and records a warning (`MissingDefinitionWarnsAndKeepsMasterPlaceholder`, `DefinitionAfterMemberStillResolves`) |
 
+## Workbook globals (M4 batch A)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| Window1 → `Workbook::windows` → `<bookViews>/<workbookView>` | 0x003D | §2.4.345 | ✅ | `M4GlobalsTest.ParsesWindow1Geometry`, `WritesBookViewsDateSystemAndDefinedNames` |
+| Window1 flags (`fHidden`/`fVeryHidden`/`fIconic`/scroll/tabs/`wTabRatio`) | 0x003D | §2.4.345 | ✅ | `ParsesWindow1Geometry`, `WritesLocalDefinedNameAndVeryHiddenWindow` |
+| Date1904 → `workbookPr/@date1904` | 0x0022 | §2.4.77 | ✅ | `ParsesDate1904`, `WritesBookViewsDateSystemAndDefinedNames` |
+| WriteAccess — read-only metadata, skipped | 0x005C | §2.4.349 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
+| SupBook — external link, skipped and counted | 0x01AE | §2.4.271 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
+| ExternSheet — external link, skipped and counted | 0x0017 | §2.4.106 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
+| ExternName — external link, skipped and counted | 0x0023 | §2.4.105 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
+| Lbl — defined name, name + RPN formula text → `<definedNames>` | 0x0018 | §2.4.150 | ✅ | `ParsesDefinedNameConstant`, `WritesBookViewsDateSystemAndDefinedNames` |
+| Lbl — `itab` → `localSheetId`, `fHidden` → `hidden` | 0x0018 | §2.4.150 | ✅ | `WritesLocalDefinedNameAndVeryHiddenWindow` |
+| Lbl — ptgRef3d/ptgArea3d formulas, skipped and counted | 0x0018 | §2.4.150 | ◐ | `DefinedNameWithPtgRef3dIsSkipped`; see KNOWN-SIMPLIFICATIONS |
+| Style — user-defined named style → `<cellStyles>` | 0x0293 | §2.4.269 | ✅ | `ParsesUserNamedStyle`, `WritesNamedStyles` |
+| Style — built-in `istyBuiltIn`/`iLevel` → style name | 0x0293 | §2.4.269, §2.5.16 | ✅ | `ParsesBuiltinNamedStyle`, `WritesNamedStyles` |
+| Palette — 56 LongRGB overrides → `<colors>/<indexedColors>` | 0x0092 | §2.4.188, §2.5.177 | ✅ | `ParsesPalette`, `WritesPaletteOverridesIntoStyles` |
+| XCT — external cell cache, skipped | 0x0059 | §2.4.352 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
+| CRN — external cell cache entry, skipped | 0x005A | §2.4.65 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
+| FileSharing — read-only recommendation, skipped | 0x005B | §2.4.118 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
+| HLink — worksheet-level record, deferred to M4 batch B | 0x01B8 | §2.4.140 | ☐ | constant registered; `RecognizedSkippedRecordsAreNotUnknown` |
+| BuiltInFnGroupCount → `builtin_fn_group_count` | 0x009C | §2.4.30 | ✅ | `ParsesBuiltInFnGroupCount` |
+| MsoDrawingGroup — container length skipped | 0x00EB | §2.4.171 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
+| Unknown globals records counted in `diagnostics.unknown_records` | — | — | ✅ | `UnknownGlobalsRecordsAreCounted` |
+
 ## Styles (M2 batch 2)
 
 | Record / feature | Id | Spec | Status | Test / notes |
@@ -204,3 +229,8 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | Unknown BoolErr error code (writer) | `M2XlsxTest.RejectsUnknownErrorCode` |
 | Cell references an unknown shared string (writer) | `M1XlsxTest.RejectsCellWithUnknownSharedString` |
 | Workbook with no worksheet (writer) | `M1XlsxTest.RejectsWorkbookWithoutWorksheet` |
+| Window1 record shorter than 18 bytes | `M4GlobalsTest.Window1TooShortIsError` |
+| Date1904 record shorter than 2 bytes | `M4GlobalsTest.Date1904TooShortIsError` |
+| LBL name or rgce past the end of its record | `M4GlobalsTest.DefinedNameFormulaPastEndIsError` |
+| STYLE user name past the end of its record | `M4GlobalsTest.StyleNamePastEndIsError` |
+| PALETTE `ccv` above 56 / rgColor array truncated | `M4GlobalsTest.PaletteCountBeyondSpecIsError`, `PaletteColorsPastEndIsError` |
