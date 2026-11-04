@@ -1,5 +1,6 @@
 # Tests land with the first milestone (see docs/DESIGN.md §7).
 if(XLSCRAFT_BUILD_TESTS)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
   include_directories(${CMAKE_SOURCE_DIR})
   include(FetchContent)
   FetchContent_Declare(
@@ -95,4 +96,17 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m4_sheet_test)
+
+  # Real-world corpus gate: drives the library chain over Apache POI HSSF
+  # .xls samples kept outside the repo (see REPORT.md). test-only driver; the
+  # user-facing CLI arrives in M7.
+  add_executable(corpus_convert corpus_convert.cc)
+  target_link_libraries(corpus_convert
+                        PRIVATE xlscraft_cfb xlscraft_xls xlscraft_xlsx miniz)
+  add_test(NAME corpus_hssf_smoke COMMAND ${Python3_EXECUTABLE}
+           ${CMAKE_SOURCE_DIR}/tests/corpus_smoke.py
+           $<TARGET_FILE:corpus_convert>)
+  set_tests_properties(corpus_hssf_smoke PROPERTIES
+                       SKIP_RETURN_CODE 77
+                       TIMEOUT 900)
 endif()

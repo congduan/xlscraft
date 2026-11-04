@@ -48,14 +48,19 @@ if not corpus.is_dir():
     sys.exit(EXIT_SKIP)
 
 files = sorted(corpus.glob("*.xls"))
-# Defensive: verify each file is a real OLE2 container before converting.
-# Real-world corpora (POI collects live samples) contain disguised files
-# whose extension says .xls but whose bytes are not (and may be hostile).
+# Defensive: verify the OLE2 signature before converting. A corpus directory
+# assembled by hand can pick up a truncated or renamed non-CFB file, and the
+# gate should not report that as a parser rejection. Magic bytes are used
+# rather than `file(1)` text, which abbreviates the description to "CDFV2
+# Microsoft Excel" for many valid workbooks.
+OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 real = []
 for f in files:
-    kind = subprocess.run(["file", "-b", str(f)], capture_output=True).stdout.decode()
-    if "Composite Document File" in kind:
-        real.append(f)
+    with f.open("rb") as stream:
+        if stream.read(8) == OLE2_MAGIC:
+            real.append(f)
+if len(real) != len(files):
+    print(f"NOTE: skipped {len(files) - len(real)} non-OLE2 file(s)")
 files = real
 if len(files) < MIN_FILES:
     print(f"FAIL: corpus shrunk to {len(files)} files, expected >={MIN_FILES}")
