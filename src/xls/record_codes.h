@@ -50,6 +50,30 @@ inline constexpr uint16_t kRecString = 0x0207;      // §2.4.207 String
 inline constexpr uint16_t kRecArray = 0x0221;       // §2.4.19 Array
 inline constexpr uint16_t kRecSharedFmla = 0x04BC;  // §2.4.232 SharedFmla
 
+// Workbook calculation settings, M4 batch B (globals substream).
+inline constexpr uint16_t kRecCalcCount = 0x000C;      // §2.4.31 CalcCount
+inline constexpr uint16_t kRecCalcMode = 0x000D;       // §2.4.32 CalcMode
+inline constexpr uint16_t kRecCalcPrecision = 0x000E;  // §2.4.33 CalcPrecision
+inline constexpr uint16_t kRecCalcRefMode = 0x000F;    // §2.4.34 CalcRefMode
+inline constexpr uint16_t kRecCalcDelta = 0x0010;      // §2.4.35 CalcDelta
+inline constexpr uint16_t kRecCalcIter = 0x0011;       // §2.4.36 CalcIter
+
+// Sheet structure and print/page records, M4 batch B (worksheet substream).
+inline constexpr uint16_t kRecHeader = 0x0014;              // §2.4.136 Header
+inline constexpr uint16_t kRecFooter = 0x0015;              // §2.4.124 Footer
+inline constexpr uint16_t kRecVerticalPageBreaks = 0x0018;  // §2.4.343
+inline constexpr uint16_t kRecHorizontalPageBreaks = 0x001B;  // §2.4.142
+inline constexpr uint16_t kRecLeftMargin = 0x0026;            // §2.4.165
+inline constexpr uint16_t kRecRightMargin = 0x0027;           // §2.4.226
+inline constexpr uint16_t kRecTopMargin = 0x0028;             // §2.4.339
+inline constexpr uint16_t kRecBottomMargin = 0x0029;          // §2.4.26
+inline constexpr uint16_t kRecPane = 0x0041;                  // §2.4.189 Pane
+inline constexpr uint16_t kRecGuts = 0x0080;                  // §2.4.135 Guts
+inline constexpr uint16_t kRecScl = 0x00A0;                   // §2.4.247 Scl
+inline constexpr uint16_t kRecSetup = 0x00A1;                 // §2.4.257 Setup
+inline constexpr uint16_t kRecIndex = 0x020B;                 // §2.4.144 Index
+inline constexpr uint16_t kRecWindow2 = 0x023E;  // §2.4.346 Window2
+
 }  // namespace xlscraft::xls
 
 #endif  // SRC_XLS_RECORD_CODES_H_
