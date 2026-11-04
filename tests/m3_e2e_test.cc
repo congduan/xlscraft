@@ -57,8 +57,9 @@ constexpr uint8_t kPtgFuncVar = 0x22;
 constexpr uint8_t kPtgStr = 0x17;
 constexpr uint8_t kPtgInt = 0x1E;
 
-// Formatted-string cache selector in FORMULA grbit bits 15..14.
-constexpr uint16_t kStringCacheGrbit = 0xC000;
+// FormulaValue ([MS-XLS] §2.5.133) tagged string cache: type 0x00, fExprO
+// 0xFFFF. The STRING record that follows carries the text.
+constexpr uint8_t kStringValueType = 0x00;
 
 // RgceLoc ([MS-XLS] §2.5.19.4) with both relative bits set.
 Bytes RelativeRef(uint8_t token, uint16_t row, uint16_t col) {
@@ -83,9 +84,9 @@ Bytes StrToken(std::string_view text) {
   return out;
 }
 
-// FORMULA ([MS-XLS] §2.4.127) with an arbitrary cached numeric value and
-// grbit; the caller supplies the RPN tokens.
-Bytes FormulaRecord(uint16_t row, uint16_t col, uint16_t grbit, double cached,
+// FORMULA ([MS-XLS] §2.4.127) with a numeric FormulaValue; grbit carries no
+// cache type. The caller supplies the RPN tokens.
+Bytes FormulaRecord(uint16_t row, uint16_t col, double cached,
                     const Bytes& rgce) {
   Bytes payload;
   xls::test::Put16(payload, row);
@@ -94,7 +95,22 @@ Bytes FormulaRecord(uint16_t row, uint16_t col, uint16_t grbit, double cached,
   uint64_t bits = 0;
   std::memcpy(&bits, &cached, sizeof(bits));
   xls::test::Put64(payload, bits);
-  xls::test::Put16(payload, grbit);
+  xls::test::Put16(payload, 0);  // grbit: flags only
+  xls::test::Put32(payload, 0);  // chn
+  xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));
+  payload.insert(payload.end(), rgce.begin(), rgce.end());
+  return payload;
+}
+
+// FORMULA with a tagged string FormulaValue ([MS-XLS] §2.5.133).
+Bytes StringFormulaRecord(uint16_t row, uint16_t col, const Bytes& rgce) {
+  Bytes payload;
+  xls::test::Put16(payload, row);
+  xls::test::Put16(payload, col);
+  xls::test::Put16(payload, 0);  // ixfe
+  payload.insert(payload.end(),
+                 {kStringValueType, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF});
+  xls::test::Put16(payload, 0);  // grbit: flags only
   xls::test::Put32(payload, 0);  // chn
   xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));
   payload.insert(payload.end(), rgce.begin(), rgce.end());
@@ -167,11 +183,11 @@ std::expected<BuiltWorkbook, std::string> BuildAndConvert() {
   xls::test::Rec(sheet1, xls::kRecNumber, xls::test::NumberCell(0, 0, 0, 1.0));
   xls::test::Rec(sheet1, xls::kRecNumber, xls::test::NumberCell(1, 0, 0, 2.0));
   xls::test::Rec(sheet1, xls::kRecFormula,
-                 FormulaRecord(2, 0, 0x0000, 3.0, SumFormula()));
+                 FormulaRecord(2, 0, 3.0, SumFormula()));
   xls::test::Rec(sheet1, xls::kRecFormula,
-                 FormulaRecord(0, 1, 0x0000, 2.0, MultiplyFormula()));
+                 FormulaRecord(0, 1, 2.0, MultiplyFormula()));
   xls::test::Rec(sheet1, xls::kRecFormula,
-                 FormulaRecord(1, 1, kStringCacheGrbit, 0.0, IfFormula()));
+                 StringFormulaRecord(1, 1, IfFormula()));
   xls::test::Rec(sheet1, xls::kRecString, StringRecord("yes"));
   xls::test::Rec(sheet1, xls::kRecEof, Bytes{});
 

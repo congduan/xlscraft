@@ -48,10 +48,9 @@ using xls::kRecString;
 // The cached-num field sits after row (2) + col (2) + ixfe (2).
 constexpr size_t kCachedNumOffset = 6;
 
-// A FORMULA record with a chosen grbit cache type (top two bits of the
-// grbit word) and a ptgInt `3` expression, so the formula text is "3".
-Bytes FormulaPayload(uint16_t row, uint16_t col, uint16_t grbit,
-                     double cached) {
+// A FORMULA record with a numeric FormulaValue and a ptgInt `3` expression,
+// so the formula text is "3".
+Bytes FormulaPayload(uint16_t row, uint16_t col, double cached) {
   Bytes payload;
   xls::test::Put16(payload, row);
   xls::test::Put16(payload, col);
@@ -61,7 +60,26 @@ Bytes FormulaPayload(uint16_t row, uint16_t col, uint16_t grbit,
   for (size_t i = 0; i < 8; ++i) {
     payload.push_back(static_cast<uint8_t>(bits >> (8 * i)));
   }
-  xls::test::Put16(payload, grbit);
+  xls::test::Put16(payload, 0);           // grbit: flags only
+  xls::test::Put32(payload, 0);           // chn
+  const Bytes rgce = {0x1E, 0x03, 0x00};  // ptgInt 3
+  xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));
+  payload.insert(payload.end(), rgce.begin(), rgce.end());
+  return payload;
+}
+
+// A FORMULA with a tagged FormulaValue ([MS-XLS] §2.5.133): type 0x00 string,
+// 0x01 boolean, 0x02 error, 0x03 blank string; the payload byte is the
+// boolean value or BErr code. fExprO is 0xFFFF.
+Bytes SpecialFormulaPayload(uint16_t row, uint16_t col, uint8_t type,
+                            uint8_t cached_byte) {
+  Bytes payload;
+  xls::test::Put16(payload, row);
+  xls::test::Put16(payload, col);
+  xls::test::Put16(payload, 0);  // ixfe
+  payload.insert(payload.end(),
+                 {type, 0x00, cached_byte, 0x00, 0x00, 0x00, 0xFF, 0xFF});
+  xls::test::Put16(payload, 0);           // grbit: flags only
   xls::test::Put32(payload, 0);           // chn
   const Bytes rgce = {0x1E, 0x03, 0x00};  // ptgInt 3
   xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));
@@ -110,7 +128,7 @@ TEST(M3XlsxTest, NonFiniteCachedNumberWritesNumError) {
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
   xls::test::Rec(
       body, kRecFormula,
-      FormulaPayload(0, 0, 0x0000, std::numeric_limits<double>::quiet_NaN()));
+      FormulaPayload(0, 0, std::numeric_limits<double>::quiet_NaN()));
   xls::test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ConvertSheet(body);
@@ -123,8 +141,8 @@ TEST(M3XlsxTest, NonFiniteCachedNumberWritesNumError) {
 TEST(M3XlsxTest, StringCachedFormulaWritesStrValue) {
   Bytes body;
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
-  // grbit 15..14 = 3 → string cache; the STRING record carries "HI".
-  xls::test::Rec(body, kRecFormula, FormulaPayload(0, 0, 0xC000, 0.0));
+  // FormulaValue type 0x00 (string); the STRING record carries "HI".
+  xls::test::Rec(body, kRecFormula, SpecialFormulaPayload(0, 0, 0x00, 0x00));
   xls::test::Rec(body, kRecString, StringPayload("HI"));
   xls::test::Rec(body, kRecEof, Bytes{});
 
@@ -138,8 +156,8 @@ TEST(M3XlsxTest, StringCachedFormulaWritesStrValue) {
 TEST(M3XlsxTest, BoolCachedFormulaWritesBoolValue) {
   Bytes body;
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
-  // grbit 15..14 = 1 → boolean cache; a non-zero cached num is TRUE.
-  xls::test::Rec(body, kRecFormula, FormulaPayload(0, 0, 0x4000, 1.0));
+  // FormulaValue type 0x01 (boolean), payload byte 1 = TRUE.
+  xls::test::Rec(body, kRecFormula, SpecialFormulaPayload(0, 0, 0x01, 0x01));
   xls::test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ConvertSheet(body);
@@ -152,9 +170,8 @@ TEST(M3XlsxTest, BoolCachedFormulaWritesBoolValue) {
 TEST(M3XlsxTest, ErrorCachedFormulaWritesErrorValue) {
   Bytes body;
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
-  // grbit 15..14 = 2 → error cache; the cached num truncates to the BErr
-  // code, so 7.0 maps to #DIV/0!.
-  xls::test::Rec(body, kRecFormula, FormulaPayload(0, 0, 0x8000, 7.0));
+  // FormulaValue type 0x02 (error), payload byte 7 = #DIV/0!.
+  xls::test::Rec(body, kRecFormula, SpecialFormulaPayload(0, 0, 0x02, 0x07));
   xls::test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ConvertSheet(body);
@@ -164,12 +181,26 @@ TEST(M3XlsxTest, ErrorCachedFormulaWritesErrorValue) {
       << *sheet;
 }
 
+TEST(M3XlsxTest, BlankStringCachedFormulaWritesNoValue) {
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  // FormulaValue type 0x03 (blank string): no STRING record follows and the
+  // writer emits only <f>.
+  xls::test::Rec(body, kRecFormula, SpecialFormulaPayload(0, 0, 0x03, 0x00));
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ConvertSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error();
+  EXPECT_NE(sheet->find("<c r=\"A1\"><f>3</f></c>"), std::string::npos)
+      << *sheet;
+}
+
 TEST(M3XlsxTest, ErrorCachedFormulaWithUnknownCodeFails) {
   Bytes body;
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
-  // Error cache type with a code ErrorText does not map: fail loudly
-  // rather than emitting a wrong <v>.
-  xls::test::Rec(body, kRecFormula, FormulaPayload(0, 0, 0x8000, 66.0));
+  // Error cache with a code ErrorText does not map: fail loudly rather than
+  // emitting a wrong <v>.
+  xls::test::Rec(body, kRecFormula, SpecialFormulaPayload(0, 0, 0x02, 66));
   xls::test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ConvertSheet(body);

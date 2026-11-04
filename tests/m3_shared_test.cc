@@ -193,8 +193,10 @@ TEST(M3SharedTest, ShiftsBothAxesAcrossAColumnRange) {
   EXPECT_EQ(member->text, "B3");
 }
 
-TEST(M3SharedTest, MissingDefinitionWarnsAndKeepsMasterPlaceholder) {
-  // ptgExp points at F6, but the substream carries no SHRFMLA for it.
+TEST(M3SharedTest, MissingDefinitionKeepsCachedValueWithoutFormula) {
+  // ptgExp points at F6, but the substream carries no SHRFMLA for it. The
+  // master reference must not become this cell's <f>: only the cached value
+  // is kept.
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 7.0, ExpToken(5, 5)));
@@ -205,7 +207,7 @@ TEST(M3SharedTest, MissingDefinitionWarnsAndKeepsMasterPlaceholder) {
   ASSERT_EQ(sheet->cells.size(), 1u);
   const auto* formula = std::get_if<model::FormulaText>(&sheet->cells[0].value);
   ASSERT_NE(formula, nullptr);
-  EXPECT_EQ(formula->text, "F6");
+  EXPECT_TRUE(formula->text.empty());
   EXPECT_EQ(formula->result_kind, model::FormulaText::ResultKind::kNumber);
   EXPECT_DOUBLE_EQ(formula->number_value, 7.0);
   ASSERT_EQ(sheet->warnings.size(), 1u);
@@ -236,7 +238,7 @@ TEST(M3SharedTest, DefinitionAfterMemberStillResolves) {
 
 TEST(M3SharedTest, MemberOutsideDefinitionRangeFallsBack) {
   // The definition covers A1:A2, but the member at A5 points at the master:
-  // the ref8 range wins, so the member degrades to the placeholder.
+  // the ref8 range wins, so the member keeps only its cached value.
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(42)));
@@ -249,9 +251,37 @@ TEST(M3SharedTest, MemberOutsideDefinitionRangeFallsBack) {
   ASSERT_EQ(sheet->cells.size(), 2u);
   const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
   ASSERT_NE(member, nullptr);
-  EXPECT_EQ(member->text, "A1");
+  EXPECT_TRUE(member->text.empty());
+  EXPECT_DOUBLE_EQ(member->number_value, 1.0);
   ASSERT_EQ(sheet->warnings.size(), 1u);
   EXPECT_NE(sheet->warnings[0].find("shared formula"), std::string::npos);
+}
+
+TEST(M3SharedTest, BrokenDefinitionLeavesMemberWithoutFormula) {
+  // The SHRFMLA definition's rgce uses an unsupported token, so it is dropped
+  // with a warning. The member must not be given a fake formula: it keeps its
+  // cached value only.
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 5.0, IntToken(5)));
+  test::Rec(body, kRecSharedFmla,
+            SharedFmlaRecord(0, 1, 0, 0, Bytes{0x23, 0x01, 0x00}));  // ptgName
+  test::Rec(body, kRecFormula, FormulaRecord(1, 0, 3.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_TRUE(member->text.empty());
+  EXPECT_EQ(member->result_kind, model::FormulaText::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(member->number_value, 3.0);
+  ASSERT_EQ(sheet->warnings.size(), 2u);
+  EXPECT_NE(sheet->warnings[0].find("SHRFMLA"), std::string::npos)
+      << sheet->warnings[0];
+  EXPECT_NE(sheet->warnings[1].find("could not be resolved"), std::string::npos)
+      << sheet->warnings[1];
 }
 
 TEST(M3SharedTest, SharedFmlaWithoutFormulaIsError) {

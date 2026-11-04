@@ -57,8 +57,9 @@ constexpr uint8_t kPtgRefN = 0x2C;     // 0x4C value class, 0x6C array class
 constexpr uint8_t kPtgAreaN = 0x2D;    // 0x4D value class, 0x6D array class
 
 // PtgAttr (0x19, [MS-XLS] §2.5.198.25) is a family selected by the second
-// byte. Every form is a control token or a no-op for value semantics, so the
-// text renderer can skip it. PtgAttrChoose alone carries a variable-length
+// byte. Most forms are control tokens that push no value, so the text
+// renderer can skip them; PtgAttrSum is the exception because it applies a
+// SUM() to the stack top. PtgAttrChoose alone carries a variable-length
 // rgOffset array; its count is cOffset + 1 ([MS-XLS] §2.5.198.34).
 constexpr uint8_t kPtgAttrSemi = 0x01;
 constexpr uint8_t kPtgAttrIf = 0x02;
@@ -74,6 +75,20 @@ constexpr uint8_t kPtgAttrChooseFlag = 0x04;
 // BErr #REF! ([MS-XLS] §2.5.198.2): ptgRefErr/ptgAreaErr denote references
 // whose target was deleted, which Excel renders as #REF!.
 constexpr uint8_t kBErrRef = 0x17;
+
+// FormulaValue ([MS-XLS] §2.5.133): the eight cached bytes are a plain Xnum
+// (little-endian IEEE double) unless the trailing fExprO word is 0xFFFF, in
+// which case spec byte1 (offset 0) selects the tagged kind and spec byte3
+// (offset 2) carries the boolean or BErr payload. byte2 and byte4..6 are
+// undefined and MUST be ignored. This is independent of the FORMULA grbit
+// word, which only carries fShared/fRecursive and friends.
+constexpr uint16_t kFormulaValueSpecial = 0xFFFF;
+constexpr size_t kFormulaValueTypeOffset = 0;
+constexpr size_t kFormulaValuePayloadOffset = 2;
+constexpr uint8_t kFormulaValueString = 0x00;
+constexpr uint8_t kFormulaValueBoolean = 0x01;
+constexpr uint8_t kFormulaValueError = 0x02;
+constexpr uint8_t kFormulaValueBlankString = 0x03;
 
 // Class variants share the operand layout of their base token: adding 0x20
 // (value class) or 0x40 (array class) to a base in 0x01..0x3D yields the
@@ -293,36 +308,52 @@ bool ReadPtgStr(Reader* r, Bytes rgce, FormulaStr* out) {
   return true;
 }
 
+// Outcome of skipping one PtgAttr control token ([MS-XLS] §2.5.198.25). The
+// caller needs to tell a truncated token from one whose value semantics cannot
+// be reproduced in A1 text.
+enum class AttrSkip {
+  kOk,
+  kUnsupported,  // PtgAttrSum: meaningful, but not a no-op
+  kTruncated,
+};
+
 // Skips one PtgAttr control token ([MS-XLS] §2.5.198.25). The second byte
 // selects the form; every form is 4 bytes except PtgAttrChoose, which appends
 // an rgOffset array of cOffset + 1 2-byte offsets. Unknown selector values are
 // rejected so a mis-parse cannot silently consume formula bytes.
-bool SkipPtgAttr(Reader* r) {
+//
+// PtgAttrSum is *not* a no-op: it wraps the top of the stack in SUM(...)
+// (§2.5.198.25). Dropping the wrapper would emit a formula with different
+// semantics, so it fails the render and lets the caller keep the cached
+// value instead. PtgAttrBaxcel/BaxcelSemi carry no value semantics and stay
+// skippable.
+AttrSkip SkipPtgAttr(Reader* r) {
   uint8_t grbit = 0;
   uint16_t data = 0;
   if (!r->U8(&grbit) || !r->U16(&data)) {
-    return false;
+    return AttrSkip::kTruncated;
   }
   switch (grbit) {
     case kPtgAttrSemi:
     case kPtgAttrIf:
     case kPtgAttrGoto:
-    case kPtgAttrSum:
     case kPtgAttrBaxcel:
     case kPtgAttrBaxcelSemi:
     case kPtgAttrSpace:
     case kPtgAttrSpaceSemi:
-      return true;
+      return AttrSkip::kOk;
+    case kPtgAttrSum:
+      return AttrSkip::kUnsupported;
     case kPtgAttrChoose: {
       const size_t offsets = static_cast<size_t>(data) + 1;
       if (offsets > (r->data.size() - r->pos) / 2) {
-        return false;
+        return AttrSkip::kTruncated;
       }
       r->pos += offsets * 2;
-      return true;
+      return AttrSkip::kOk;
     }
     default:
-      return false;
+      return AttrSkip::kTruncated;
   }
 }
 
@@ -407,11 +438,19 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
     }
     // PtgAttr: a control token that pushes no value. Skipping it keeps the
     // surrounding expression renderable; PtgAttrChoose carries its jump table
-    // in the rgce and SkipPtgAttr consumes it.
+    // in the rgce and SkipPtgAttr consumes it. PtgAttrSum changes the value
+    // (SUM wrapper), so it degrades instead of being skipped silently.
     if (code == kPtgAttr) {
-      if (!SkipPtgAttr(&r))
-        return fail("ptgAttr truncated");
-      continue;
+      switch (SkipPtgAttr(&r)) {
+        case AttrSkip::kOk:
+          continue;
+        case AttrSkip::kUnsupported:
+          return fail(
+              "ptgAttrSum requires a SUM() wrapper that the text renderer "
+              "does not reconstruct");
+        case AttrSkip::kTruncated:
+          return fail("ptgAttr truncated");
+      }
     }
 
     // --- Reference tokens (base + optional class bits) ---
@@ -446,14 +485,23 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
     }
 
     // --- Deleted references (ptgRefErr / ptgAreaErr) ---
-    // Both carry two undefined 2-byte fields and no address. Excel renders
-    // them as #REF!, which is unambiguous and keeps the formula text valid.
-    if (code == kPtgRefErr || code == (kPtgRefErr | 0x20) ||
-        code == (kPtgRefErr | 0x40) || code == kPtgAreaErr ||
-        code == (kPtgAreaErr | 0x20) || code == (kPtgAreaErr | 0x40)) {
-      if (!r.Has(4))
-        return fail("ptgRefErr truncated");
-      r.pos += 4;
+    // Both carry undefined reserved fields and no address. Excel renders them
+    // as #REF!, which is unambiguous and keeps the formula text valid. The
+    // payload widths differ: RefErrPtg is 4 reserved bytes (record size 5),
+    // AreaErrPtg is 8 (record size 9) — [MS-XLS] §2.5.198.29 and Apache POI
+    // AreaErrPtg.getSize().
+    const bool is_ref_err = code == kPtgRefErr || code == (kPtgRefErr | 0x20) ||
+                            code == (kPtgRefErr | 0x40);
+    const bool is_area_err = code == kPtgAreaErr ||
+                             code == (kPtgAreaErr | 0x20) ||
+                             code == (kPtgAreaErr | 0x40);
+    if (is_ref_err || is_area_err) {
+      const size_t payload_size = is_area_err ? 8 : 4;
+      if (!r.Has(payload_size)) {
+        return fail(is_area_err ? "ptgAreaErr truncated"
+                                : "ptgRefErr truncated");
+      }
+      r.pos += payload_size;
       FormulaErr t;
       t.code = kBErrRef;
       push_node(FormulaNode{t, {}});
@@ -580,40 +628,56 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
   if (!r.U16(&cell.xf_index)) {
     return std::unexpected(FormulaError{"FORMULA ixfe truncated"});
   }
-  double cached = 0;
-  if (!r.F64(&cached)) {
+  // The cached result is a FormulaValue ([MS-XLS] §2.5.133), decoded from its
+  // own bytes — not from the grbit word. Decode it before rgce so a truncated
+  // formula still carries its cached value.
+  if (!r.Has(8)) {
     return std::unexpected(FormulaError{"FORMULA cached value truncated"});
   }
+  const uint8_t* cached_raw = r.data.data() + r.pos;
+  r.pos += 8;
+  const uint16_t f_expr_o = static_cast<uint16_t>(
+      cached_raw[6] | (static_cast<uint16_t>(cached_raw[7]) << 8));
+  if (f_expr_o != kFormulaValueSpecial) {
+    uint64_t bits = 0;
+    for (int i = 7; i >= 0; --i) {
+      bits = (bits << 8) | cached_raw[i];
+    }
+    cell.result_kind = FormulaCell::ResultKind::kNumber;
+    std::memcpy(&cell.number_value, &bits, sizeof(cell.number_value));
+  } else {
+    switch (cached_raw[kFormulaValueTypeOffset]) {
+      case kFormulaValueString:
+        cell.result_kind = FormulaCell::ResultKind::kString;  // STRING follows
+        break;
+      case kFormulaValueBoolean:
+        cell.result_kind = FormulaCell::ResultKind::kBool;
+        cell.bool_value = cached_raw[kFormulaValuePayloadOffset] != 0;
+        break;
+      case kFormulaValueError:
+        cell.result_kind = FormulaCell::ResultKind::kError;
+        cell.error_code = cached_raw[kFormulaValuePayloadOffset];
+        break;
+      case kFormulaValueBlankString:
+        // No STRING record follows a blank string: the formula has a cached
+        // empty result and only <f> is written.
+        cell.result_kind = FormulaCell::ResultKind::kEmpty;
+        break;
+      default:
+        cell.result_kind = FormulaCell::ResultKind::kEmpty;
+        break;
+    }
+  }
+
   uint16_t grbit = 0;
   if (!r.U16(&grbit)) {
     return std::unexpected(FormulaError{"FORMULA grbit truncated"});
   }
+  static_cast<void>(grbit);  // flags only (fShared/fRecursive); no cache type
   if (!r.Has(4)) {  // chn, ignored ([MS-XLS] §2.5.155: application cache)
     return std::unexpected(FormulaError{"FORMULA chn truncated"});
   }
   r.pos += 4;
-
-  // Cached result type from the FormulaValue type bits ([MS-XLS] §2.5.267):
-  // grbit 15..14 — 0 number, 1 boolean, 2 error, 3 string (via STRING). Decode
-  // it before rgce so a truncated formula still carries its cached value.
-  const uint16_t type = (grbit >> 14) & 0x03;
-  switch (type) {
-    case 0:
-      cell.result_kind = FormulaCell::ResultKind::kNumber;
-      cell.number_value = cached;
-      break;
-    case 1:
-      cell.result_kind = FormulaCell::ResultKind::kBool;
-      cell.bool_value = cached != 0.0;
-      break;
-    case 2:
-      cell.result_kind = FormulaCell::ResultKind::kError;
-      cell.error_code = static_cast<uint8_t>(static_cast<int>(cached));
-      break;
-    default:
-      cell.result_kind = FormulaCell::ResultKind::kString;  // STRING follows
-      break;
-  }
 
   uint16_t cce = 0;
   if (!r.U16(&cce)) {

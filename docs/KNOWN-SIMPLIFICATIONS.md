@@ -263,12 +263,15 @@ reserves `0x00FF` for "all columns". A whole-row range (`rwFirst` 0,
 ### STRING does not span Continue records
 
 The cached-string STRING record (0x0207, §2.4.207) is parsed as a single
-record: characters that do not fit its payload are rejected with "STRING
-characters out of bounds" rather than being stitched across Continue
-records. Real cached strings are almost always short, so the fail-loud path
-is preferred over a partial conversion.
+record: characters that do not fit its payload are reported as "STRING
+characters out of bounds" and truncate the conversion rather than being
+stitched across Continue records. This predates M5 (it has been the behaviour
+since M3) and no corpus file in the current gate trips it, but it remains a
+real BIFF8 shape: a long cached string is split over one or more Continue
+records, whose 8/16-bit character flag can change per segment.
 
-**Plan:** add Continue chaining if a corpus file trips this.
+**Plan:** replace the single-record read with a continuation-aware string
+reader shared with the SST path, then lift this entry.
 
 ### Array formula members share the ARRAY expression verbatim
 
@@ -288,16 +291,17 @@ with a visible placeholder.
 
 **Plan:** extend the function table from the corpus instead.
 
-### Cached string/bool/error results beyond the mapped tables fail loudly
+### Cached string/bool/error results are decoded from FormulaValue
 
-FORMULA grbit cache bits distinguish number/string/bool/error results, and
-all four kinds reach the sheet XML as `<c t>` + `<f>`/`<v>` pairs
-(`tests/m3_xlsx_test.cc`): string caches write `t="str"`, bool caches
-`t="b"`, error caches `t="e"` with the [MS-XLS] §2.5.10 error text. A bool
-cache encodes its value in the cached double (non-zero = TRUE); an error
-cache carries the BErr code as the integer part of the cached double. An
-error-cache code outside the §2.5.10 table fails the conversion instead of
-writing a wrong `<v>`.
+The eight cached bytes of a FORMULA are a `FormulaValue` ([MS-XLS] §2.5.133),
+not a double plus grbit bits. When the trailing `fExprO` word is `0xFFFF`,
+spec byte1 (offset 0) selects string/bool/error/blank-string and spec byte3
+(offset 2) carries the boolean or BErr payload; otherwise the whole field is
+an Xnum. All four kinds reach the sheet XML (`tests/m3_xlsx_test.cc`): string
+caches write `t="str"`, bool caches `t="b"`, error caches `t="e"` with the
+[MS-XLS] §2.5.10 error text, and a blank-string cache writes only `<f>` with
+no `<v>` and no STRING record. An error code outside the §2.5.10 table fails
+the conversion instead of writing a wrong `<v>`.
 
 ### Shared formulas are flattened into independent formulas
 
@@ -310,17 +314,19 @@ afterwards does not ripple to the members.
 **Plan:** emit shared formula groups when corpus parity requires the
 identity, not just the text.
 
-### A shared-formula member with no definition uses the master placeholder
+### A shared-formula member with no definition keeps only its cached value
 
-A ptgExp whose master cell has no SHRFMLA definition in the same sheet (the
-definition is absent, or the master lives in another sheet and ptgExp is
-sheet-local) cannot be relocated. The cell still converts: its `<f>` text is
-the master's A1 reference and `SheetEntry::warnings` records the
-degradation, so the workbook is not failed. A SHRFMLA record that arrives
-without a preceding FORMULA is still a hard error.
+A ptgExp whose master cell has no usable SHRFMLA definition (the definition
+is absent, its rgce could not be rendered, or the master lives in another
+sheet) cannot be relocated. The master reference is not the member's formula,
+so the cell converts with its cached value and no `<f>`; writing the
+reference would make a recalculation compute the wrong thing. The sheet
+records the degradation in its warnings, so the workbook is not failed. A
+SHRFMLA record that arrives without a preceding FORMULA is still a hard
+error.
 
-**Plan:** keep the warning path; cross-sheet shared definitions are outside
-the BIFF8 model used here.
+**Plan:** keep the cached-value path; cross-sheet shared definitions are
+outside the BIFF8 model used here.
 
 
 ## Workbook globals (M4 batch A, 2026-11-04)

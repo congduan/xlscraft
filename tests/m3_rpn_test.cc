@@ -263,6 +263,31 @@ TEST(M3RpnTest, PtgRefErrRendersRefLiteral) {
   EXPECT_EQ(*text, "#REF!");
 }
 
+TEST(M3RpnTest, PtgAreaErrConsumesEightBytePayload) {
+  // AreaErrPtg is token + 8 reserved bytes ([MS-XLS] §2.5.198.29,
+  // AreaErrPtg.getSize() == 9). The following ptgInt must still parse; with
+  // the old 4-byte skip its bytes were consumed and the expression broke.
+  Bytes rpn = {0x2B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const Bytes seven = PtgInt(7);
+  rpn.insert(rpn.end(), seven.begin(), seven.end());
+  rpn.push_back(kAdd);
+  auto ast = ParseRpnTokens(rpn);
+  ASSERT_TRUE(ast) << ast.error().message;
+  auto text = FormulaToText(*ast);
+  ASSERT_TRUE(text) << text.error().message;
+  EXPECT_EQ(*text, "(#REF!+7)");
+}
+
+TEST(M3RpnTest, PtgAttrSumIsNotSilentlySkipped) {
+  // PtgAttrSum 0x10 wraps the stack top in SUM(...); dropping it would emit
+  // a formula with different semantics, so rendering must fail.
+  Bytes rpn = PtgInt(7);
+  rpn.insert(rpn.end(), {0x19, 0x10, 0x00, 0x00});
+  auto ast = ParseRpnTokens(rpn);
+  ASSERT_FALSE(ast);
+  EXPECT_NE(ast.error().message.find("SUM"), std::string::npos);
+}
+
 TEST(M3RpnTest, BarePtgExpIsAccepted) {
   // 0x01 is the spec spelling of PtgExp; 0x41 is the array-class variant real
   // writers emit. Both carry rw + ColRelU.
@@ -463,7 +488,8 @@ TEST(M3SheetFormulaTest, UnsupportedFormulaKeepsCellAndWarns) {
 
 TEST(M3SheetFormulaTest, BarePtgExpWithoutDefinitionWarnsAndKeepsCell) {
   // A bare 0x01 PtgExp previously rejected the workbook. With no SHRFMLA it
-  // now falls back to the master reference as text, plus a warning.
+  // now keeps the cached value only: the master reference is not this cell's
+  // formula, so no <f> is invented.
   Bytes formula;
   xls::test::Put16(formula, 1);
   xls::test::Put16(formula, 1);
@@ -486,25 +512,84 @@ TEST(M3SheetFormulaTest, BarePtgExpWithoutDefinitionWarnsAndKeepsCell) {
   ASSERT_EQ(sheet->cells.size(), 1u);
   const auto* text = std::get_if<model::FormulaText>(&sheet->cells[0].value);
   ASSERT_NE(text, nullptr);
-  EXPECT_EQ(text->text, "A1");
+  EXPECT_TRUE(text->text.empty());
+  EXPECT_EQ(text->result_kind, model::FormulaText::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(text->number_value, 0.0);
   ASSERT_EQ(sheet->warnings.size(), 1u);
   EXPECT_NE(sheet->warnings[0].find("could not be resolved"),
             std::string::npos);
 }
 
+TEST(M3SheetFormulaTest, AttrSumKeepsCachedValueWithoutFakeFormula) {
+  // A PtgAttrSum cannot be rendered faithfully, so the cell degrades to its
+  // cached value. The formula must not appear as if SUM were absent.
+  Bytes formula;
+  xls::test::Put16(formula, 0);
+  xls::test::Put16(formula, 0);
+  xls::test::Put16(formula, 0);                      // ixfe
+  xls::test::Put64(formula, 0x4045000000000000ULL);  // 42.0
+  xls::test::Put16(formula, 0x0000);                 // grbit: flags only
+  xls::test::Put32(formula, 0);                      // chn
+  Bytes rgce = PtgInt(7);
+  rgce.insert(rgce.end(), {0x19, 0x10, 0x00, 0x00});  // ptgAttrSum
+  xls::test::Put16(formula, static_cast<uint16_t>(rgce.size()));
+  formula.insert(formula.end(), rgce.begin(), rgce.end());
+
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecFormula, formula);
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 1u);
+  const auto* text = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(text, nullptr);
+  EXPECT_TRUE(text->text.empty());
+  EXPECT_EQ(text->result_kind, model::FormulaText::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(text->number_value, 42.0);
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("SUM"), std::string::npos)
+      << sheet->warnings[0];
+}
+
+TEST(M3SheetFormulaTest, WarningListIsCappedWithSummary) {
+  // Each orphan STRING produces one warning. Beyond 64 details the parser
+  // drops the text but keeps counting; one summary line closes the list.
+  constexpr size_t kEvents = 70;
+  const Bytes orphan_string = {0x01, 0x00, 0x00, 'X'};  // cch=1, "X"
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  for (size_t i = 0; i < kEvents; ++i) {
+    xls::test::Rec(body, kRecString, orphan_string);
+  }
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->warnings.size(), 65u);
+  EXPECT_NE(sheet->warnings[64].find("more warnings suppressed"),
+            std::string::npos)
+      << sheet->warnings[64];
+  EXPECT_NE(sheet->warnings[64].find(std::to_string(kEvents - 64)),
+            std::string::npos)
+      << sheet->warnings[64];
+}
+
 // ---- STRING and ARRAY records through ParseSheet ----
 
-// A FORMULA with a string cache: cached bits 0, grbit 15..14 = 3 (string).
-// The rgce is ptgStr "HI" so the emitted formula text is a string literal.
+// A FORMULA with a string cache: FormulaValue bytes byte1=0x00 (string) and
+// fExprO=0xFFFF. The rgce is ptgStr "HI" so the emitted formula text is a
+// string literal.
 Bytes StringCacheFormula(uint16_t row, uint16_t col) {
   Bytes payload;
   xls::test::Put16(payload, row);
   xls::test::Put16(payload, col);
   xls::test::Put16(payload, 0);  // ixfe
-  for (int i = 0; i < 8; ++i) {
-    payload.push_back(0);  // cached num (unused for strings)
-  }
-  xls::test::Put16(payload, 0xC000);                // grbit: type 3 = string
+  // FormulaValue ([MS-XLS] §2.5.133): type 0x00, fExprO 0xFFFF.
+  payload.insert(payload.end(),
+                 {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF});
+  xls::test::Put16(payload, 0x0000);                // grbit: flags only
   xls::test::Put32(payload, 0);                     // chn
   const Bytes rgce = {0x17, 0x02, 0x00, 'H', 'I'};  // ptgStr "HI"
   xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));

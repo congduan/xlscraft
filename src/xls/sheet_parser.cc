@@ -278,24 +278,59 @@ std::string CellName(uint16_t row, uint16_t col) {
   return name + std::to_string(row + 1);
 }
 
+// Detailed warnings kept per sheet. Beyond the cap the details are dropped
+// but still counted, so a pathological substream cannot grow SheetData
+// without bound; Finish() appends one summary line.
+constexpr size_t kMaxDetailedWarnings = 64;
+
+class WarningLog {
+ public:
+  void Add(std::string message) {
+    if (entries_.size() < kMaxDetailedWarnings) {
+      entries_.push_back(std::move(message));
+    } else {
+      ++suppressed_;
+    }
+  }
+
+  // Appends the "N more warnings suppressed" summary when the cap was hit.
+  void Finish() {
+    if (suppressed_ > 0) {
+      entries_.push_back(std::to_string(suppressed_) +
+                         " more warnings suppressed");
+      suppressed_ = 0;
+    }
+  }
+
+  std::vector<std::string> Take() {
+    return std::move(entries_);
+  }
+
+ private:
+  std::vector<std::string> entries_;
+  size_t suppressed_ = 0;
+};
+
 // Replaces a non-finite numeric cell with #NUM! and records why. BIFF8 can
 // carry NaN/Inf in a NUMBER/RK field; SpreadsheetML cannot represent either,
 // and one such cell must not reject the package.
 void DegradeNonFiniteNumber(model::Cell* cell, const char* record_name,
-                            std::vector<std::string>& warnings) {
+                            WarningLog& warnings) {
   auto* number = std::get_if<model::Number>(&cell->value);
   if (number == nullptr || std::isfinite(number->value)) {
     return;
   }
-  warnings.push_back(std::string(record_name) + " at " +
-                     CellName(cell->row, cell->col) +
-                     " has a non-finite value; wrote #NUM!");
+  warnings.Add(std::string(record_name) + " at " +
+               CellName(cell->row, cell->col) +
+               " has a non-finite value; wrote #NUM!");
   cell->value = model::ErrorValue{kNumErrorCode};
 }
 
-// FormulaText's cached-result kind from a FormulaCell ([MS-XLS] §2.5.267).
-model::FormulaText ToFormulaText(FormulaCell formula,
-                                 std::vector<std::string>* warnings) {
+// Converts the cached result of a FormulaCell ([MS-XLS] §2.5.133) into the IR
+// without rendering the expression. The writer emits only <v> when `text`
+// stays empty.
+model::FormulaText CachedFormulaText(FormulaCell formula,
+                                     WarningLog* warnings) {
   model::FormulaText out;
   out.result_kind =
       static_cast<model::FormulaText::ResultKind>(formula.result_kind);
@@ -308,19 +343,25 @@ model::FormulaText ToFormulaText(FormulaCell formula,
     out.result_kind = model::FormulaText::ResultKind::kError;
     out.error_code = kNumErrorCode;
     if (warnings != nullptr) {
-      warnings->push_back("cached number at " +
-                          CellName(formula.row, formula.col) +
-                          " is not finite; wrote #NUM!");
+      warnings->Add("cached number at " + CellName(formula.row, formula.col) +
+                    " is not finite; wrote #NUM!");
     }
   }
-  if (auto text = FormulaToText(formula.expression)) {
+  return out;
+}
+
+// Renders the expression when possible and always carries the cached value.
+model::FormulaText ToFormulaText(FormulaCell formula, WarningLog* warnings) {
+  auto text = FormulaToText(formula.expression);
+  model::FormulaText out = CachedFormulaText(std::move(formula), warnings);
+  if (text) {
     out.text = std::move(*text);
   } else if (warnings != nullptr) {
     // Degrade to the cached value and keep the cell: one unsupported RPN
     // token must not discard an otherwise readable workbook.
-    warnings->push_back("formula at " + CellName(formula.row, formula.col) +
-                        " could not be rendered (" + text.error().message +
-                        "); kept its cached value");
+    warnings->Add("formula at " + CellName(formula.row, formula.col) +
+                  " could not be rendered (" + text.error().message +
+                  "); kept its cached value");
   }
   return out;
 }
@@ -396,13 +437,25 @@ bool ArrayCovers(const ArrayDefinition& array, uint16_t row, uint16_t col) {
          col >= array.col_first && col <= array.col_last;
 }
 
-model::Cell MaterializeFormula(FormulaCell formula,
-                               std::vector<std::string>* warnings) {
+model::Cell MaterializeFormula(FormulaCell formula, WarningLog* warnings) {
   model::Cell cell;
   cell.row = formula.row;
   cell.col = formula.col;
   cell.xf_index = formula.xf_index;
   cell.value = ToFormulaText(std::move(formula), warnings);
+  return cell;
+}
+
+// Materializes only the cached result: no <f> is written. Used when the
+// expression is a ptgExp whose shared definition never resolved, because the
+// master reference is not this cell's formula.
+model::Cell MaterializeCachedFormula(FormulaCell formula,
+                                     WarningLog* warnings) {
+  model::Cell cell;
+  cell.row = formula.row;
+  cell.col = formula.col;
+  cell.xf_index = formula.xf_index;
+  cell.value = CachedFormulaText(std::move(formula), warnings);
   return cell;
 }
 
@@ -456,7 +509,7 @@ bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
 void ResolvePendingMembers(FormulaState& state,
                            const std::vector<ArrayDefinition>& arrays,
                            std::vector<model::Cell>& cells,
-                           std::vector<std::string>& warnings) {
+                           WarningLog& warnings) {
   auto member = state.unresolved.begin();
   while (member != state.unresolved.end()) {
     if (!ResolveMemberExpression(&*member, state, arrays)) {
@@ -472,8 +525,7 @@ void ResolvePendingMembers(FormulaState& state,
 // a STRING record or a definition for its ptgExp).
 std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
     const Record& rec, FormulaState& state,
-    const std::vector<ArrayDefinition>& arrays,
-    std::vector<std::string>& warnings) {
+    const std::vector<ArrayDefinition>& arrays, WarningLog& warnings) {
   auto cell = ReadCellHeader(rec.data, kFormulaHeaderSize, "FORMULA");
   if (!cell) {
     return std::unexpected(std::move(cell.error()));
@@ -522,10 +574,9 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
 // orphaned (the FORMULA may have been skipped or the substream is corrupt):
 // the record is ignored with a warning instead of rejecting the workbook.
 std::expected<std::optional<model::Cell>, Error> CompleteStringFormula(
-    const Record& rec, FormulaState& state,
-    std::vector<std::string>& warnings) {
+    const Record& rec, FormulaState& state, WarningLog& warnings) {
   if (!state.has_string_pending) {
-    warnings.push_back(
+    warnings.Add(
         "STRING record has no pending string-cache formula; ignored it");
     return std::optional<model::Cell>{};
   }
@@ -546,10 +597,14 @@ std::expected<std::optional<model::Cell>, Error> CompleteStringFormula(
   formula.string_value =
       high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
   if (std::holds_alternative<FormulaExp>(formula.expression.token)) {
-    warnings.push_back("shared formula at " +
-                       CellName(formula.row, formula.col) +
-                       " has no definition; wrote its master reference as the "
-                       "formula text");
+    // The shared definition never arrived: the master reference is not this
+    // member's formula, so only the cached value (here the STRING text) is
+    // written and the degradation is recorded.
+    warnings.Add("shared formula at " + CellName(formula.row, formula.col) +
+                 " could not be resolved from a definition; kept its cached "
+                 "value");
+    return std::optional<model::Cell>{
+        MaterializeCachedFormula(std::move(formula), &warnings)};
   }
   return std::optional<model::Cell>{
       MaterializeFormula(std::move(formula), &warnings)};
@@ -594,7 +649,7 @@ std::expected<std::optional<ArrayDefinition>, Error> ParseArray(
 std::expected<void, Error> AppendSharedFmla(
     const Record& rec, FormulaState& state,
     const std::vector<ArrayDefinition>& arrays, std::vector<model::Cell>& cells,
-    std::vector<std::string>& warnings) {
+    WarningLog& warnings) {
   if (!state.has_last_formula) {
     return std::unexpected(
         Error{"SHRFMLA arrives without a preceding FORMULA record"});
@@ -621,11 +676,10 @@ std::expected<void, Error> AppendSharedFmla(
   auto expression =
       ParseRpnTokens(rec.data.subspan(kSharedFmlaRgceOffset, cce));
   if (!expression) {
-    warnings.push_back(
-        "SHRFMLA at " +
-        CellName(state.last_formula.row, state.last_formula.col) +
-        " could not be rendered (" + expression.error().message +
-        "); ignored the shared definition");
+    warnings.Add("SHRFMLA at " +
+                 CellName(state.last_formula.row, state.last_formula.col) +
+                 " could not be rendered (" + expression.error().message +
+                 "); ignored the shared definition");
     return {};
   }
   definition.master_row = state.last_formula.row;
@@ -1174,7 +1228,7 @@ std::expected<model::SheetIndex, Error> ParseIndex(const Record& rec) {
 std::expected<void, Error> AppendCells(
     const Record& rec, std::vector<model::Cell>& cells,
     FormulaState& formula_state, const std::vector<ArrayDefinition>& arrays,
-    std::vector<std::string>& warnings) {
+    WarningLog& warnings) {
   switch (rec.id) {
     case kRecLabelSst: {
       auto cell = ParseLabelSst(rec);
@@ -1289,7 +1343,7 @@ std::expected<void, Error> AppendCells(
 // rides across calls.
 std::expected<void, Error> AppendSheetRecord(
     const Record& rec, SheetData& sheet, FormulaState& formula_state,
-    std::vector<ArrayDefinition>& arrays) {
+    std::vector<ArrayDefinition>& arrays, WarningLog& warnings) {
   switch (rec.id) {
     case kRecArray: {
       auto array = ParseArray(rec);
@@ -1297,7 +1351,7 @@ std::expected<void, Error> AppendSheetRecord(
         return std::unexpected(std::move(array.error()));
       }
       if (!array->has_value()) {
-        sheet.warnings.push_back(
+        warnings.Add(
             "ARRAY definition could not be rendered; ignored the array "
             "formula");
         return {};
@@ -1305,7 +1359,7 @@ std::expected<void, Error> AppendSheetRecord(
       // Parked members may be covered by this ARRAY; register it before the
       // retry so the new definition participates.
       arrays.push_back(std::move(**array));
-      ResolvePendingMembers(formula_state, arrays, sheet.cells, sheet.warnings);
+      ResolvePendingMembers(formula_state, arrays, sheet.cells, warnings);
       return {};
     }
     case kRecColInfo: {
@@ -1316,10 +1370,9 @@ std::expected<void, Error> AppendSheetRecord(
       if (!column->has_value()) {
         const uint16_t first = base::U16(rec.data, kColInfoFirstOffset);
         const uint16_t last = base::U16(rec.data, kColInfoLastOffset);
-        sheet.warnings.push_back(
-            "COLINFO range " + std::to_string(first) + ".." +
-            std::to_string(last) +
-            " is outside the BIFF8 grid; ignored the record");
+        warnings.Add("COLINFO range " + std::to_string(first) + ".." +
+                     std::to_string(last) +
+                     " is outside the BIFF8 grid; ignored the record");
         return {};
       }
       sheet.columns.push_back(**column);
@@ -1478,8 +1531,7 @@ std::expected<void, Error> AppendSheetRecord(
       // as skipped in docs/KNOWN-SIMPLIFICATIONS.md.
       return {};
     default:
-      return AppendCells(rec, sheet.cells, formula_state, arrays,
-                         sheet.warnings);
+      return AppendCells(rec, sheet.cells, formula_state, arrays, warnings);
   }
 }
 
@@ -1514,6 +1566,7 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
   SheetData sheet;
   FormulaState formula_state;
   std::vector<ArrayDefinition> arrays;
+  WarningLog warnings;
   int nested = 0;
   for (;;) {
     auto next = records.Next();
@@ -1538,28 +1591,27 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
     if (nested > 0) {
       continue;
     }
-    auto appended = AppendSheetRecord(rec, sheet, formula_state, arrays);
+    auto appended =
+        AppendSheetRecord(rec, sheet, formula_state, arrays, warnings);
     if (!appended) {
       return std::unexpected(std::move(appended.error()));
     }
   }
   // Members whose definition never arrived (missing SHRFMLA, or a ptgExp
-  // that points outside this sheet) still produce a cell: the ptgExp target
-  // is written as the formula text and a warning records the degradation.
-  ResolvePendingMembers(formula_state, arrays, sheet.cells, sheet.warnings);
+  // that points outside this sheet) still produce a cell, but only with their
+  // cached result: the ptgExp target is the master's address, not this cell's
+  // formula, so writing it as <f> would make a recalculation compute the
+  // wrong thing. A warning records the degradation.
+  ResolvePendingMembers(formula_state, arrays, sheet.cells, warnings);
   for (FormulaCell& member : formula_state.unresolved) {
-    const auto* exp = std::get_if<FormulaExp>(&member.expression.token);
-    std::string master;
-    if (exp != nullptr) {
-      master = CellName(exp->cell.row, exp->cell.col);
-    }
-    sheet.warnings.push_back(
-        "shared formula at " + CellName(member.row, member.col) +
-        " could not be resolved from a definition; wrote master reference '" +
-        master + "' as the formula text");
+    warnings.Add("shared formula at " + CellName(member.row, member.col) +
+                 " could not be resolved from a definition; kept its cached "
+                 "value");
     sheet.cells.push_back(
-        MaterializeFormula(std::move(member), &sheet.warnings));
+        MaterializeCachedFormula(std::move(member), &warnings));
   }
+  warnings.Finish();
+  sheet.warnings = warnings.Take();
   return sheet;
 }
 

@@ -126,9 +126,11 @@ struct FormulaCell {
   uint16_t col = 0;
   uint16_t xf_index = 0;
   FormulaNode expression;
-  // Cached result ([MS-XLS] §2.5.267 FormulaValue). `kind` selects which
-  // value the writer emits; kString means an accompanying STRING record
-  // carries the cached text.
+  // Cached result ([MS-XLS] §2.5.133 FormulaValue). The eight cached bytes
+  // are an Xnum unless fExprO is 0xFFFF, in which case a tagged kind selects
+  // the value; `kind` carries the decoded form. kString means an accompanying
+  // STRING record carries the cached text, while kEmpty also covers a blank
+  // string cache (type 0x03), which has no STRING record.
   enum class ResultKind { kNumber, kString, kBool, kError, kEmpty };
   ResultKind result_kind = ResultKind::kEmpty;
   double number_value = 0.0;
