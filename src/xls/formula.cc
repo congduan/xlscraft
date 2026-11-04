@@ -244,19 +244,30 @@ void DecodeLoc(uint16_t row, uint16_t col_field, RefPart* out) {
   out->col_relative = (col_field & kColRelativeBit) != 0;
 }
 
+// Sign-extends a two's-complement 16-bit row offset.
+int32_t SignedRowOffset(uint16_t row) {
+  const int32_t raw = static_cast<int32_t>(row);
+  return raw >= 0x8000 ? raw - 0x10000 : raw;
+}
+
+// Sign-extends the 14-bit column offset of a ColRelNegU ([MS-XLS] §2.5.198.44).
+int32_t SignedColOffset(uint16_t col) {
+  const int32_t raw = static_cast<int32_t>(col & kColFieldMask);
+  return raw >= 0x2000 ? raw - 0x4000 : raw;
+}
+
 // RgceLocRel ([MS-XLS] §2.5.198.111): a relative half is an offset from the
-// cell the formula is evaluated at. Both axes wrap into the BIFF8 grid, which
-// is the spec's 0x0100/0x10000 adjustment (and how Excel, and POI, encode
-// offsets such as -1 as 0x00FF).
-void DecodeLocRel(uint16_t row, uint16_t col_field, const FormulaBaseCell& base,
-                  RefPart* out) {
+// cell the formula is evaluated at. Keep the raw signed offset here and let
+// RelocateFormula resolve it against the member cell. Decoding against the
+// master first would wrap values such as -1 to the opposite edge of the grid
+// before the member delta is applied, so a valid member reference could look
+// out of range.
+void DecodeLocRel(uint16_t row, uint16_t col_field, RefPart* out) {
   out->row_relative = (col_field & kRowRelativeBit) != 0;
   out->col_relative = (col_field & kColRelativeBit) != 0;
-  out->row = out->row_relative ? static_cast<uint16_t>(row + base.row) : row;
-  const uint16_t col = col_field & kColFieldMask;
-  out->col = out->col_relative
-                 ? static_cast<uint16_t>((col + base.col) & kMaxBiff8Col)
-                 : col;
+  out->row = row;
+  out->col = col_field & kColFieldMask;
+  out->offset_relative = true;
 }
 
 // One reference half ([MS-XLS] §2.5.198.110 RgceLoc): rw (2) then ColRelU (2).
@@ -271,13 +282,13 @@ bool ReadRefHalf(Reader* r, RefPart* out) {
 }
 
 // One offset-based reference half (RgceLocRel) for ptgRefN.
-bool ReadRefHalfRel(Reader* r, const FormulaBaseCell& base, RefPart* out) {
+bool ReadRefHalfRel(Reader* r, RefPart* out) {
   uint16_t row = 0;
   uint16_t col_field = 0;
   if (!r->U16(&row) || !r->U16(&col_field)) {
     return false;
   }
-  DecodeLocRel(row, col_field, base, out);
+  DecodeLocRel(row, col_field, out);
   return true;
 }
 
@@ -300,9 +311,8 @@ bool ReadArea(Reader* r, RefPart* first, RefPart* last) {
 }
 
 // RgceAreaRel ([MS-XLS] §2.5.198.106) for ptgAreaN; the columns are
-// ColRelNegU so relative endpoints are offsets from `base`.
-bool ReadAreaRel(Reader* r, const FormulaBaseCell& base, RefPart* first,
-                 RefPart* last) {
+// ColRelNegU so relative endpoints are offsets from the evaluated cell.
+bool ReadAreaRel(Reader* r, RefPart* first, RefPart* last) {
   uint16_t row_first = 0;
   uint16_t row_last = 0;
   uint16_t col_first = 0;
@@ -311,8 +321,8 @@ bool ReadAreaRel(Reader* r, const FormulaBaseCell& base, RefPart* first,
       !r->U16(&col_last)) {
     return false;
   }
-  DecodeLocRel(row_first, col_first, base, first);
-  DecodeLocRel(row_last, col_last, base, last);
+  DecodeLocRel(row_first, col_first, first);
+  DecodeLocRel(row_last, col_last, last);
   return true;
 }
 
@@ -514,17 +524,22 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(
     if ((is_ref || is_area || is_ref_n || is_area_n) &&
         (class_variant || code == kPtgRef || code == kPtgArea ||
          code == kPtgRefN || code == kPtgAreaN)) {
+      // A relative RgceLocRel column is a signed offset, not a grid coordinate,
+      // so only coordinate halves are bounded here.
+      auto col_in_grid = [](const RefPart& part) {
+        return (part.offset_relative && part.col_relative) ||
+               part.col <= kMaxBiff8Col;
+      };
       if (is_ref || is_ref_n) {
         RefPart part;
-        const bool ok =
-            is_ref_n
-                ? (base_cell ? ReadRefHalfRel(&r, *base_cell, &part) : false)
-                : ReadRefHalf(&r, &part);
+        const bool ok = is_ref_n
+                            ? (base_cell ? ReadRefHalfRel(&r, &part) : false)
+                            : ReadRefHalf(&r, &part);
         if (!ok) {
           return fail(is_ref_n ? "ptgRefN needs a base cell or is truncated"
                                : "ptgRef truncated");
         }
-        if (part.col > kMaxBiff8Col) {
+        if (!col_in_grid(part)) {
           return fail("ptgRef column is outside the BIFF8 grid");
         }
         FormulaRef t;
@@ -534,14 +549,13 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(
         RefPart first;
         RefPart last;
         const bool ok =
-            is_area_n ? (base_cell ? ReadAreaRel(&r, *base_cell, &first, &last)
-                                   : false)
+            is_area_n ? (base_cell ? ReadAreaRel(&r, &first, &last) : false)
                       : ReadArea(&r, &first, &last);
         if (!ok) {
           return fail(is_area_n ? "ptgAreaN needs a base cell or is truncated"
                                 : "ptgArea truncated");
         }
-        if (first.col > kMaxBiff8Col || last.col > kMaxBiff8Col) {
+        if (!col_in_grid(first) || !col_in_grid(last)) {
           return fail("ptgArea column is outside the BIFF8 grid");
         }
         FormulaArea t;
@@ -775,62 +789,88 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
 }
 
 std::expected<FormulaNode, FormulaError> RelocateFormula(
-    const FormulaNode& node, int32_t row_delta, int32_t col_delta) {
+    const FormulaNode& node, FormulaBaseCell source, FormulaBaseCell target) {
+  const int32_t row_delta =
+      static_cast<int32_t>(target.row) - static_cast<int32_t>(source.row);
+  const int32_t col_delta =
+      static_cast<int32_t>(target.col) - static_cast<int32_t>(source.col);
+
+  // Plain relative halves (ptgRef/ptgArea) move by the member delta and must
+  // stay on the grid.
+  auto shift = [](uint16_t* value, int32_t delta, uint32_t limit,
+                  const char* what) -> std::expected<void, FormulaError> {
+    const int32_t moved = static_cast<int32_t>(*value) + delta;
+    if (moved < 0 || static_cast<uint32_t>(moved) > limit) {
+      return std::unexpected(FormulaError{std::string("shared formula ") +
+                                          what + " is outside the grid"});
+    }
+    *value = static_cast<uint16_t>(moved);
+    return {};
+  };
+  // RgceLocRel halves are offsets from the cell being materialized, so they
+  // are resolved against `target`, not by shifting the master's result.
+  // [MS-XLS] §2.5.198.111 adjusts an out-of-grid result by 0x10000 for rows
+  // and 0x100 for columns, which is a wrap: no valid offset can escape.
+  auto relocate_part = [&](RefPart* part) -> std::expected<void, FormulaError> {
+    if (part->offset_relative) {
+      // ColRelNegU ([MS-XLS] §2.5.198.44) is a signed offset limited to
+      // -255..255; anything else is corruption, and wrapping it by 0x100
+      // would mint a valid-looking reference (for example +256 landing back
+      // on the member's own column).
+      const int32_t col_offset = SignedColOffset(part->col);
+      if (part->col_relative && (col_offset < -255 || col_offset > 255)) {
+        return std::unexpected(
+            FormulaError{"shared formula column offset is outside -255..255"});
+      }
+      if (part->row_relative) {
+        const int32_t row =
+            static_cast<int32_t>(target.row) + SignedRowOffset(part->row);
+        part->row = static_cast<uint16_t>(static_cast<uint32_t>(row) & 0xFFFF);
+      }
+      if (part->col_relative) {
+        const int32_t col =
+            static_cast<int32_t>(target.col) + SignedColOffset(part->col);
+        part->col =
+            static_cast<uint16_t>(static_cast<uint32_t>(col) & kMaxBiff8Col);
+      }
+      part->offset_relative = false;
+      return {};
+    }
+    if (part->row_relative) {
+      auto moved = shift(&part->row, row_delta, 0xFFFF, "row");
+      if (!moved) {
+        return std::unexpected(std::move(moved.error()));
+      }
+    }
+    if (part->col_relative) {
+      auto moved = shift(&part->col, col_delta, kMaxBiff8Col, "column");
+      if (!moved) {
+        return std::unexpected(std::move(moved.error()));
+      }
+    }
+    return {};
+  };
+
   FormulaNode out;
   out.token = node.token;
   if (auto* ref = std::get_if<FormulaRef>(&out.token)) {
-    auto shift = [&](uint16_t* value, int32_t delta, uint32_t limit,
-                     const char* what) -> std::expected<void, FormulaError> {
-      const int32_t moved = static_cast<int32_t>(*value) + delta;
-      if (moved < 0 || static_cast<uint32_t>(moved) > limit) {
-        return std::unexpected(FormulaError{std::string("shared formula ") +
-                                            what + " is outside the grid"});
-      }
-      *value = static_cast<uint16_t>(moved);
-      return {};
-    };
-    if (ref->cell.row_relative) {
-      auto moved = shift(&ref->cell.row, row_delta, 0xFFFF, "row");
-      if (!moved) {
-        return std::unexpected(std::move(moved.error()));
-      }
-    }
-    if (ref->cell.col_relative) {
-      auto moved = shift(&ref->cell.col, col_delta, kMaxBiff8Col, "column");
-      if (!moved) {
-        return std::unexpected(std::move(moved.error()));
-      }
+    auto moved = relocate_part(&ref->cell);
+    if (!moved) {
+      return std::unexpected(std::move(moved.error()));
     }
   } else if (auto* area = std::get_if<FormulaArea>(&out.token)) {
-    auto shift_part = [&](RefPart* part) -> std::expected<void, FormulaError> {
-      const int32_t row = static_cast<int32_t>(
-          part->row_relative ? part->row + row_delta : part->row);
-      const int32_t col = static_cast<int32_t>(
-          part->col_relative ? part->col + col_delta : part->col);
-      if (row < 0 || row > 0xFFFF) {
-        return std::unexpected(
-            FormulaError{"shared formula row is outside the grid"});
-      }
-      if (col < 0 || col > kMaxBiff8Col) {
-        return std::unexpected(
-            FormulaError{"shared formula column is outside the grid"});
-      }
-      part->row = static_cast<uint16_t>(row);
-      part->col = static_cast<uint16_t>(col);
-      return {};
-    };
-    auto first = shift_part(&area->first);
+    auto first = relocate_part(&area->first);
     if (!first) {
       return std::unexpected(std::move(first.error()));
     }
-    auto last = shift_part(&area->last);
+    auto last = relocate_part(&area->last);
     if (!last) {
       return std::unexpected(std::move(last.error()));
     }
   }
   out.operands.reserve(node.operands.size());
   for (const FormulaNode& operand : node.operands) {
-    auto relocated = RelocateFormula(operand, row_delta, col_delta);
+    auto relocated = RelocateFormula(operand, source, target);
     if (!relocated) {
       return std::unexpected(std::move(relocated.error()));
     }

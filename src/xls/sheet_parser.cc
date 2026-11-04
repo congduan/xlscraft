@@ -490,12 +490,10 @@ bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
         member->col > definition.col_last) {
       continue;
     }
-    auto relocated =
-        RelocateFormula(definition.expression,
-                        static_cast<int32_t>(member->row) -
-                            static_cast<int32_t>(definition.master_row),
-                        static_cast<int32_t>(member->col) -
-                            static_cast<int32_t>(definition.master_col));
+    auto relocated = RelocateFormula(
+        definition.expression,
+        FormulaBaseCell{definition.master_row, definition.master_col},
+        FormulaBaseCell{member->row, member->col});
     if (!relocated) {
       return false;
     }

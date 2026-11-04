@@ -58,11 +58,18 @@ struct FormulaMissing {};
 // A cell or area reference half. The stored ColRelU bits ([MS-XLS]
 // §2.5.19.2) mark *relativity*: a set bit means relative, a clear bit means
 // absolute, so FormulaToText emits `$` where a bit is clear.
+//
+// RgceLocRel (ptgRefN/ptgAreaN, [MS-XLS] §2.5.198.111) writes relative axes
+// as offsets from the cell the formula is evaluated at rather than as
+// coordinates. Such a half sets `offset_relative`, and `row`/`col` keep the
+// raw two's-complement offsets until RelocateFormula resolves them against a
+// member cell.
 struct RefPart {
-  uint16_t row = 0;  // zero-based
-  uint16_t col = 0;  // zero-based, low 14 bits of ColRelU
+  uint16_t row = 0;  // zero-based, or the raw signed row offset
+  uint16_t col = 0;  // zero-based, or the raw signed 14-bit column offset
   bool row_relative = false;
   bool col_relative = false;
+  bool offset_relative = false;
 };
 
 struct FormulaRef {
@@ -151,24 +158,29 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
 // infix operators, Excel function names).
 std::expected<std::string, FormulaError> FormulaToText(const FormulaNode& node);
 
-// Rewrites every relative reference half by the given offset, which is how a
-// shared-formula member's expression is derived from its master's (ptgExp,
-// [MS-XLS] §2.5.198.58). Absolute halves are copied unchanged. A shift that
-// leaves the addressable grid is an error.
-std::expected<FormulaNode, FormulaError> RelocateFormula(
-    const FormulaNode& node, int32_t row_delta, int32_t col_delta);
-
 // Cell at which a formula is evaluated. RgceLocRel tokens (ptgRefN/ptgAreaN,
 // [MS-XLS] §2.5.198.111) store their relative halves as offsets from this
-// cell, so decoding them needs it.
+// cell; they are resolved when a shared definition is relocated.
 struct FormulaBaseCell {
   uint16_t row = 0;
   uint16_t col = 0;
 };
 
+// Rewrites every relative reference half for a shared-formula member. `source`
+// is the master cell the definition was parsed at and `target` is the member
+// being materialized: plain relative halves (ptgRef/ptgArea) move by the
+// source-to-target delta, while RgceLocRel halves (ptgRefN/ptgAreaN) carry
+// signed offsets that are resolved against `target` itself ([MS-XLS]
+// §2.5.198.111: row wraps by 0x10000, column by 0x100). Absolute halves are
+// copied unchanged. A plain shift that leaves the addressable grid is an
+// error.
+std::expected<FormulaNode, FormulaError> RelocateFormula(
+    const FormulaNode& node, FormulaBaseCell source, FormulaBaseCell target);
+
 // Parses a raw RPN token stream (the rgce of a FORMULA record). Exposed for
-// tests; ParseFormula drives it. `base` is required to decode offset-based
-// references (ptgRefN/ptgAreaN); without it such a token is rejected rather
+// tests; ParseFormula drives it. `base` is required for offset-based
+// references (ptgRefN/ptgAreaN): their offsets are kept in the AST and must be
+// resolved with RelocateFormula. Without it such a token is rejected rather
 // than decoded as a coordinate.
 std::expected<FormulaNode, FormulaError> ParseRpnTokens(
     base::Bytes rgce, std::optional<FormulaBaseCell> base = std::nullopt);
