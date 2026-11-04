@@ -171,13 +171,16 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   asserts the converted sheet XML.
 
 ### 6.4 Styles
-- ✅ XF → cellXfs mapping (`ixfe` passthrough, `s` attribute)
+- ✅ XF → cellXfs mapping; the XF table splits on `grbit.fStyle` into
+  `<cellStyleXfs>` (style XFs) and `<cellXfs>` (cell XFs); cell `s`, `<col
+  style>` and `<row s>` remap the combined-table `ixfe` to its cellXfs
+  index (M4 split batch, `SplitsStyleAndCellXfs`, `StyleXfIndexSurvives`)
 - ✅ FORMAT number format strings (custom `<numFmt>`, ECMA-376 built-in table)
-- ◐ FONT basics (name, height, weight/bold, italic, underline, strikeout);
-  icv colours now reach styles.xml (incl. explicit black), remaining
-  effects are M4
-- ◐ STYLE 0x0293 → `<cellStyles>` names (user and built-in); the XF link
-  collapses to Normal (M4 batch A, KNOWN-SIMPLIFICATIONS)
+- ✅ FONT 0x0031 name/height/weight/bold/italic/underline/strikeout/icv
+  colours plus `<family>` (bFamily) and `<charset>` (bCharSet) (M4 split
+  batch, `WritesFontCharsetAndFamily`)
+- ✅ STYLE 0x0293 → `<cellStyles>` names (user and built-in) with the real
+  style-XF index in `xfId` (M4 split batch, `SplitsStyleAndCellXfs`)
 - ✅ PALETTE 0x0092 → `<colors>/<indexedColors>` overrides for indexes 8..63
   (M4 batch A)
 - ✅ fills / borders (incl. diagonal `grbitDiag`/`dgDiag`/`icvDiag`) /

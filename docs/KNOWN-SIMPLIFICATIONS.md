@@ -55,12 +55,13 @@ four border edges plus `grbitDiag`/`dgDiag`/`icvDiag`, alignment (`alc`/
 `alcV`/`trot`/`fWrap`/`cIndent`/`fShrinkToFit`/`fJustLast`/`iReadOrder`) and
 protection (`fLocked`/`fHidden`) now reach the output.
 
-Style XFs (`fStyle` 1) are emitted verbatim as cellXfs entries so the index
-stays a direct passthrough; they are not split into `cellStyleXfs`. Column
-widths and row heights are still not emitted.
+Style XFs (`fStyle` 1) split out of the cellXfs stream into `cellStyleXfs`;
+every `ixfe` (cell `s`, `<col style>`, `<row s>`) is remapped to its
+cellXfs-relative index (`SplitsStyleAndCellXfs`, `StyleXfIndexSurvives`).
+Column widths and row heights, including their XF styles, are emitted
+(M4 geometry batch).
 
-**Plan:** the cellXfs split stays out of scope while `ixfe` is a direct index;
-geometry styles land with the M4 layout batch.
+**Plan:** resolved 2026-11-05 — the split landed with the M4 styles batch.
 
 ### Reserved XF enumeration values fall back to the default
 
@@ -374,16 +375,16 @@ an index, not a string.
 **Plan:** add PtgRef3d/PtgArea3d/PtgNameX (with ExternSheet resolution) to
 the RPN layer, then resolve built-in name indexes.
 
-### Named styles lose their XF reference
+### Named styles keep their XF reference
 
-STYLE (0x0293) names are emitted as `<cellStyles>` entries with
-`xfId="0"`, the single implicit Normal cell-style XF. The BIFF `ixfe` points
-into the XF collection that this converter writes verbatim as `cellXfs`;
-using it as a `cellStyleXfs` index would reference the wrong table, so the
-name survives and the formatting link collapses to Normal.
+STYLE (0x0293) names are emitted as `<cellStyles>` entries whose `xfId` is
+the style-XF-relative index the record's `ixfe` points at. Style XFs
+(`fStyle` 1) split out of the XF collection into `cellStyleXfs`
+(`SplitsStyleAndCellXfs`); an `ixfe` that points at a cell XF falls back to
+`xfId="0"` (Normal).
 
-**Plan:** split style XFs from cell XFs and emit the real `cellStyleXfs`
-table in M4.
+**Plan:** resolved 2026-11-05 — real `cellStyleXfs` landed with the M4
+styles batch.
 
 ### External workbook links are dropped by design
 

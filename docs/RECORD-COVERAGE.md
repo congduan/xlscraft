@@ -179,6 +179,7 @@ Every implemented record has a `kRecXxx` constant in
 | Record / feature | Id | Spec | Status | Test / notes |
 | --- | --- | --- | --- | --- |
 | XF — `ifnt` / `ifmt` / `fStyle` / `ixfParent` | 0x00E0 | §2.4.173 | ✅ | `M2StylesTest.ParsesXfFontAndFormat` |
+| XF — fStyle=1 splits into `<cellStyleXfs>`; cell/col/row `ixfe` remaps to cellXfs index | 0x00E0 | §2.5.19, ECMA-376 §18.8.10 | ✅ | `SplitsStyleAndCellXfs`, `StyleXfIndexSurvives`, `ColInfoXfMustPointAtCellXf` |
 | XF — collection order is the `ixfe` index | 0x00E0 | §2.5.19 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesCustomNumberFormatAndCellXf` |
 | XF — fill `fls` / `icvFore` / `icvBack` → `<fill><patternFill>` (`fgColor`/`bgColor`) | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfFill`, `WritesSolidFill`, `DeduplicatesIdenticalFills`, `FillRoundTripsThroughParserAndWriter` |
 | XF — borders `dgLeft`/`dgRight`/`dgTop`/`dgBottom` + `icv*` → `<border>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfBorder`, `WritesBorderEdges`, `DeduplicatesIdenticalBorders`, `BorderRoundTripsThroughParserAndWriter` |
@@ -186,6 +187,7 @@ Every implemented record has a `kRecXxx` constant in
 | XF — alignment `alc`/`fWrap`/`alcV`/`trot`/`cIndent`/`fShrinkToFit`/`fJustLast`/`iReadOrder` → `<alignment>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfAlignment`, `ParsesJustLastAndReadingOrder`, `WritesCellAlignment`, `WritesJustLastLineAndReadingOrder`, `WritesVerticalTextRotation`, `AlignmentRoundTripsThroughParserAndWriter` |
 | XF — protection `fLocked` / `fHidden` → `<protection>` | 0x00E0 | §2.4.173 | ✅ | `M4StylesTest.ParsesXfProtection`, `DefaultProtectionIsNotEmitted`, `WritesUnlockedHiddenProtection`, `ProtectionRoundTripsThroughParserAndWriter` |
 | Font — name, height, colour index, weight, attribute bits | 0x0031 | §2.4.146 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesFontFlagsAndFontId` |
+| Font — bFamily / bCharSet → `<family>` / `<charset>` | 0x0031 | §2.4.146, ECMA-376 §18.8.22 | ✅ | `WritesFontCharsetAndFamily`, `FontCharsetFamilyRoundTripsThroughParserAndWriter` |
 | Format — `ifmt` + compressed `XLUnicodeString` | 0x041E | §2.4.166 | ✅ | `ParsesXfFontAndFormat` |
 | Format — UTF-16 string (`fHighByte` 1) | 0x041E | §2.4.166 | ✅ | `DecodesUtf16FormatString` |
 | Built-in number format table (ECMA-376 §18.8.30 list) | — | ECMA-376 §18.8.30 | ✅ | `M2StylesTest.BuiltinNumberFormatTable` |
