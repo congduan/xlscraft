@@ -150,5 +150,226 @@ TEST(M2RobustnessTest, EveryRecordIdIsDispatchedInTheGlobals) {
   }
 }
 
+// ---- M5: deterministic fuzz -------------------------------------------
+//
+// A fixed-seed xorshift PRNG applies byte-level mutations to structurally
+// valid workbooks; every run must come back through std::expected - never a
+// crash, never a hang. The seed fixes the whole byte sequence, so a failure
+// is reproducible from the seed and iteration count alone.
+
+// Deterministic 64-bit xorshift64*; the shift triple and the 0x2545F491
+// multiplier are the standard recommendation.
+class FuzzRandom {
+ public:
+  explicit FuzzRandom(uint64_t seed) : state_(seed == 0 ? 1 : seed) {}
+
+  uint64_t Next() {
+    state_ ^= state_ >> 33;
+    state_ ^= state_ << 17;
+    state_ ^= state_ >> 29;
+    return state_ * 0x2545F4914F6CDD1Dull;
+  }
+
+  // A byte position in [0, size), or 0 when the buffer is empty.
+  size_t Position(size_t size) {
+    return size == 0 ? 0 : static_cast<size_t>(Next() % size);
+  }
+
+ private:
+  uint64_t state_;
+};
+
+// The three mutation operators: bit flip, byte overwrite, truncation. Each
+// round applies one of them at a deterministic position.
+void Mutate(Bytes& bytes, FuzzRandom& random) {
+  if (bytes.empty()) {
+    bytes.push_back(static_cast<uint8_t>(random.Next()));
+    return;
+  }
+  const size_t at = random.Position(bytes.size());
+  switch (random.Next() % 3) {
+    case 0:
+      bytes[at] ^= static_cast<uint8_t>(1u << (random.Next() % 8));
+      break;
+    case 1:
+      bytes[at] = static_cast<uint8_t>(random.Next());
+      break;
+    default:
+      bytes.resize(at);
+      break;
+  }
+}
+
+// A FORMULA record with a numeric cached value and a ptgInt "3" expression.
+Bytes FuzzFormulaPayload(uint16_t row, uint16_t col) {
+  Bytes payload;
+  test::Put16(payload, row);
+  test::Put16(payload, col);
+  test::Put16(payload, 1);                            // ixfe
+  test::Put64(payload, 0x4045800000000000ull);        // 42.5
+  test::Put16(payload, 0);                            // grbit: flags only
+  test::Put32(payload, 0);                            // chn
+  test::Put16(payload, 3);                            // rgce size
+  payload.insert(payload.end(), {0x1E, 0x03, 0x00});  // ptgInt 3
+  return payload;
+}
+
+// A structured workbook exercising globals (FONT/FORMAT/XF/WINDOW1), SST and
+// a sheet with cells, geometry and a formula: the widest synthetic mutation
+// surface in the test suite.
+Bytes FuzzSeedWorkbook() {
+  const Bytes sst = test::Sst({"alpha", "beta"});
+  Bytes globals;
+  test::Rec(globals, kRecFont, test::FontPayload("Arial"));
+  test::Rec(globals, kRecFormat, test::FormatPayload(5, "0.00"));
+  test::Rec(globals, kRecXf, test::XfPayload(0, 5));
+  Bytes window1;
+  for (int i = 0; i < 9; ++i) {
+    test::Put16(window1, i == 4 ? 0x003B : i);
+  }
+  test::Rec(globals, kRecWindow1, window1);
+  const Bytes sheet_body = test::SheetWithRecords({
+      {kRecColInfo, test::ColInfoPayload(0, 3, 3000, 1)},
+      {kRecDefColWidth, test::DefColWidthPayload(10)},
+      {kRecRow, test::RowPayload(0, 240, 1)},
+      {kRecLabelSst, test::LabelSst(0, 0, 1, 0)},
+      {kRecLabelSst, test::LabelSst(1, 0, 1, 1)},
+      {kRecNumber, test::NumberCell(0, 1, 1, 42.5)},
+      {kRecRk, test::RkCell(1, 1, 1, test::RkInt(7))},
+      {kRecMulRk,
+       test::MulRkCell(2, 0, {{1, test::RkInt(1)}, {1, test::RkInt(2)}})},
+      {kRecBoolErr, test::BoolCell(3, 0, 1, true)},
+      {kRecMergeCells, test::MergeCellsPayload({{4, 5, 0, 1}})},
+      {kRecFormula, FuzzFormulaPayload(6, 0)},
+  });
+  return test::BuildWorkbook({{"Sheet1", 0, sheet_body}}, sst, globals);
+}
+
+// Mutation rounds for one seed. 300 iterations keep the whole sweep (3 entry
+// points x 8 seeds) around a few thousand parse attempts - well under a
+// second per entry point while covering every byte of the seed many times.
+constexpr int kFuzzIterations = 300;
+
+// ParseGlobals survives every mutation: rejection or clean success, never a
+// crash. Mutated boundsheet positions rarely land on real substreams, so a
+// successful globals parse is still a valid outcome here.
+TEST(M5FuzzTest, GlobalsSurvivesDeterministicMutations) {
+  for (const uint64_t seed :
+       {1ull, 0xDEADBEEFull, 0x123456789ABCDEFull, 0x00C0FFEEull}) {
+    FuzzRandom random(seed);
+    Bytes bytes = FuzzSeedWorkbook();
+    for (int i = 0; i < kFuzzIterations; ++i) {
+      Mutate(bytes, random);
+      auto workbook = ParseGlobals(bytes);
+      if (!workbook.has_value()) {
+        EXPECT_FALSE(workbook.error().message.empty()) << "seed " << seed;
+      }
+    }
+  }
+}
+
+// ParseWorkbook - globals plus every reachable sheet substream - survives
+// the same sweep.
+TEST(M5FuzzTest, WholeWorkbookSurvivesDeterministicMutations) {
+  for (const uint64_t seed :
+       {7ull, 0x5EED5EEDull, 0x0D15EA5Eull, 0x1111111111111111ull}) {
+    FuzzRandom random(seed);
+    Bytes bytes = FuzzSeedWorkbook();
+    for (int i = 0; i < kFuzzIterations; ++i) {
+      Mutate(bytes, random);
+      auto workbook = ParseWorkbook(bytes);
+      if (!workbook.has_value()) {
+        EXPECT_FALSE(workbook.error().message.empty()) << "seed " << seed;
+      }
+    }
+  }
+}
+
+// ParseSheet with the offset argument mutated independently of the stream:
+// out-of-range offsets are rejected, in-range ones are bounded by the
+// subspan logic itself.
+TEST(M5FuzzTest, SheetParserSurvivesMutatedStreamsAndOffsets) {
+  for (const uint64_t seed : {99ull, 0xABCDEF0123456789ull}) {
+    FuzzRandom random(seed);
+    Bytes bytes = FuzzSeedWorkbook();
+    for (int i = 0; i < kFuzzIterations; ++i) {
+      Mutate(bytes, random);
+      const uint32_t offset = static_cast<uint32_t>(
+          random.Position(bytes.size() + 8) + (random.Next() % 2 ? 0 : 4));
+      auto sheet = ParseSheet(bytes, offset);
+      if (!sheet.has_value()) {
+        EXPECT_FALSE(sheet.error().message.empty()) << "seed " << seed;
+      }
+    }
+  }
+}
+
+// Corruption messages carry the failing record's stream offset, so a hex
+// dump of the input can be aligned with the error. Both detection points of
+// RecordStream - truncated header and payload out of bounds - annotate, and
+// so does the per-record dispatch in ParseGlobals.
+TEST(M5FuzzTest, CorruptionErrorsCarryStreamOffset) {
+  Bytes stream;
+  test::Rec(stream, kRecBof, test::Bof());
+  // A payload that declares more data than the stream holds.
+  Bytes trailing = {0x12, 0x34};
+  Bytes oversized;
+  test::Put16(oversized, 0xFFFF);
+  oversized.insert(oversized.end(), trailing.begin(), trailing.end());
+  stream.insert(stream.end(), oversized.begin(), oversized.end());
+
+  RecordStream records(stream);
+  ASSERT_TRUE(records.Next().has_value());  // BOF parses
+  auto bad = records.Next();
+  ASSERT_FALSE(bad.has_value());
+  EXPECT_NE(bad.error().message.find("at offset 20"), std::string::npos)
+      << bad.error().message;
+
+  // A header with fewer than 4 bytes left.
+  Bytes short_stream = {0x01, 0x02};
+  RecordStream short_records(short_stream);
+  auto truncated = short_records.Next();
+  ASSERT_FALSE(truncated.has_value());
+  EXPECT_NE(truncated.error().message.find("at offset 0"), std::string::npos)
+      << truncated.error().message;
+
+  // The globals dispatcher stamps rec.offset onto handler errors: a
+  // CODEPAGE record that is too short sits right after the BOF at offset 20.
+  Bytes globals;
+  test::Rec(globals, kRecBof, test::Bof());
+  test::Rec(globals, kRecCodepage, Bytes{0x01});
+  auto workbook = ParseGlobals(globals);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("at offset 20"), std::string::npos)
+      << workbook.error().message;
+}
+
+// ParseSheet subspan errors report positions in the whole Workbook stream:
+// the offset argument shifts RecordStream's base, and the message reflects
+// that, not the position inside the subspan.
+TEST(M5FuzzTest, SheetSubstreamErrorsUseWholeStreamOffsets) {
+  Bytes stream;
+  test::Rec(stream, kRecBof, test::Bof());
+  test::Rec(stream, kRecCodepage, test::CodepagePayload(1252));
+  test::Rec(stream, kRecEof, Bytes{});
+  // Append a sheet substream whose first record after the BOF is corrupt:
+  // a DEFCOLWIDTH that declares 2 payload bytes but supplies only 1.
+  Bytes sheet_body;
+  test::Rec(sheet_body, kRecBof, test::SheetBof());
+  sheet_body.insert(sheet_body.end(),
+                    {kRecDefColWidth & 0xFF, (kRecDefColWidth >> 8) & 0xFF,
+                     0x02, 0x00, 0x0A});
+  const size_t sheet_offset = stream.size();
+  stream.insert(stream.end(), sheet_body.begin(), sheet_body.end());
+
+  auto sheet = ParseSheet(stream, static_cast<uint32_t>(sheet_offset));
+  ASSERT_FALSE(sheet.has_value()) << sheet.error().message;
+  EXPECT_NE(sheet.error().message.find("at offset"), std::string::npos)
+      << sheet.error().message;
+  const std::string reported =
+      sheet.error().message.substr(sheet.error().message.rfind(' ') + 1);
+  EXPECT_EQ(std::stoul(reported), sheet_offset + 20) << sheet.error().message;
+}
+
 }  // namespace
 }  // namespace xlscraft::xls
