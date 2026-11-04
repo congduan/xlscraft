@@ -364,7 +364,8 @@ std::vector<const model::SheetEntry*> WritableSheets(
 // styles.xml, no relationships and no `s` attributes.
 bool HasStyles(const model::Workbook& workbook) {
   return !workbook.styles.xfs.empty() || !workbook.styles.fonts.empty() ||
-         !workbook.styles.number_formats.empty();
+         !workbook.styles.number_formats.empty() ||
+         !workbook.styles.named_styles.empty() || !workbook.palette.empty();
 }
 
 // Rejects style references that cannot be expressed in the output tables.
@@ -464,8 +465,35 @@ void AppendCellXf(pugi::xml_node cell_xfs, uint16_t num_fmt_id,
   }
 }
 
+// Indexed colours 0..63 of SpreadsheetML's default palette. A BIFF8 PALETTE
+// record replaces entries 8..63, so the writer starts from this table and
+// applies the workbook's overrides on top. The first eight entries are the
+// fixed system colours Excel reserves for indexes 0..7.
+constexpr size_t kIndexedColorCount = 64;
+constexpr uint32_t kDefaultIndexedColors[kIndexedColorCount] = {
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF,
+    0x00FFFF, 0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00,
+    0xFF00FF, 0x00FFFF, 0x800000, 0x008000, 0x000080, 0x808000, 0x800080,
+    0x008080, 0xC0C0C0, 0x808080, 0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF,
+    0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF, 0x000080, 0xFF00FF, 0xFFFF00,
+    0x00FFFF, 0x800080, 0x800000, 0x008080, 0x0000FF, 0x00CCFF, 0xCCFFFF,
+    0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99, 0x3366FF,
+    0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696,
+    0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399,
+    0x333333,
+};
+
+// The first palette index a PALETTE record can override ([MS-XLS] §2.4.188:
+// indexes 0..7 are the fixed system colours).
+constexpr size_t kFirstPaletteColorIndex = 8;
+
+std::string ArgbHex(uint32_t rgb) {
+  return std::format("FF{:06X}", rgb);
+}
+
 // xl/styles.xml carries only what M2 batch2 maps: custom number formats,
-// fonts and the XF table. Fills, borders, alignment and the palette are M4.
+// fonts and the XF table. M4 batch A adds named styles and palette overrides;
+// fills, borders and alignment remain M4 scope.
 std::string StylesXml(const model::Workbook& workbook) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("styleSheet");
@@ -551,12 +579,56 @@ std::string StylesXml(const model::Workbook& workbook) {
     }
   }
 
+  // Named styles from STYLE records. A STYLE record names a cell style but
+  // does not add an XF to cellStyleXfs (which holds the single implicit
+  // Normal XF here), so every name maps to xfId 0: the names survive, while
+  // the formatting reference collapses to Normal (KNOWN-SIMPLIFICATIONS).
+  std::vector<const model::NamedStyle*> named;
+  for (const model::NamedStyle& candidate : workbook.styles.named_styles) {
+    if (candidate.name.empty() || candidate.name == "Normal") {
+      continue;
+    }
+    const bool duplicate =
+        std::any_of(named.begin(), named.end(),
+                    [&candidate](const model::NamedStyle* seen) {
+                      return seen->name == candidate.name;
+                    });
+    if (!duplicate) {
+      named.push_back(&candidate);
+    }
+  }
   pugi::xml_node cell_styles = root.append_child("cellStyles");
-  Attr(cell_styles, "count", "1");
+  Attr(cell_styles, "count", std::to_string(named.size() + 1));
   pugi::xml_node style = cell_styles.append_child("cellStyle");
   Attr(style, "name", "Normal");
   Attr(style, "xfId", "0");
   Attr(style, "builtinId", "0");
+  for (const model::NamedStyle* named_style : named) {
+    pugi::xml_node node = cell_styles.append_child("cellStyle");
+    Attr(node, "name", XmlSafe(named_style->name));
+    Attr(node, "xfId", "0");
+  }
+
+  // PALETTE overrides indexed colours 8..63. SpreadsheetML's indexedColors
+  // replaces the whole table, so the full 64 entries are written with the
+  // workbook's colours applied over the defaults.
+  if (!workbook.palette.empty()) {
+    pugi::xml_node colors = root.append_child("colors");
+    pugi::xml_node indexed = colors.append_child("indexedColors");
+    for (size_t i = 0; i < kIndexedColorCount; ++i) {
+      uint32_t rgb = kDefaultIndexedColors[i];
+      if (i >= kFirstPaletteColorIndex) {
+        const size_t override = i - kFirstPaletteColorIndex;
+        if (override < workbook.palette.size()) {
+          const model::RgbColor& color = workbook.palette[override];
+          rgb = (static_cast<uint32_t>(color.red) << 16) |
+                (static_cast<uint32_t>(color.green) << 8) | color.blue;
+        }
+      }
+      pugi::xml_node node = indexed.append_child("rgbColor");
+      Attr(node, "rgb", ArgbHex(rgb));
+    }
+  }
   return Serialize(document);
 }
 
@@ -607,11 +679,46 @@ std::string RootRelsXml() {
   return Serialize(document);
 }
 
-std::string WorkbookXml(const std::vector<const model::SheetEntry*>& sheets) {
+std::string WorkbookXml(const model::Workbook& workbook,
+                        const std::vector<const model::SheetEntry*>& sheets) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("workbook");
   Attr(root, "xmlns", kSpreadsheetmlNamespace);
   Attr(root, "xmlns:r", kDocumentRelationshipsNamespace);
+  // workbookPr precedes bookViews in the ECMA-376 workbook sequence
+  // (§18.2.27). date1904 defaults to false, so the element is only worth
+  // emitting when the workbook uses the 1904 date system.
+  if (workbook.date1904) {
+    pugi::xml_node properties = root.append_child("workbookPr");
+    Attr(properties, "date1904", "1");
+  }
+  if (!workbook.windows.empty()) {
+    pugi::xml_node views = root.append_child("bookViews");
+    for (const model::WindowGeometry& window : workbook.windows) {
+      pugi::xml_node view = views.append_child("workbookView");
+      // Window1 geometry is already in twips, the unit workbookView uses.
+      Attr(view, "xWindow", std::to_string(window.x));
+      Attr(view, "yWindow", std::to_string(window.y));
+      Attr(view, "windowWidth", std::to_string(window.width));
+      Attr(view, "windowHeight", std::to_string(window.height));
+      if (window.very_hidden) {
+        Attr(view, "visibility", "veryHidden");
+      } else if (window.hidden) {
+        Attr(view, "visibility", "hidden");
+      }
+      if (window.iconic) {
+        Attr(view, "minimized", "1");
+      }
+      Attr(view, "showHorizontalScroll",
+           window.show_horizontal_scrollbar ? "1" : "0");
+      Attr(view, "showVerticalScroll",
+           window.show_vertical_scrollbar ? "1" : "0");
+      Attr(view, "showSheetTabs", window.show_tabs ? "1" : "0");
+      Attr(view, "tabRatio", std::to_string(window.tab_ratio));
+      Attr(view, "firstSheet", std::to_string(window.first_tab));
+      Attr(view, "activeTab", std::to_string(window.active_tab));
+    }
+  }
   pugi::xml_node entries = root.append_child("sheets");
   for (size_t i = 0; i < sheets.size(); ++i) {
     const model::SheetEntry& sheet = *sheets[i];
@@ -629,6 +736,23 @@ std::string WorkbookXml(const std::vector<const model::SheetEntry*>& sheets) {
         break;
     }
     Attr(node, "r:id", "rId" + std::to_string(i + 1));
+  }
+  // definedNames follows sheets in the workbook sequence (§18.2.27).
+  if (!workbook.defined_names.empty()) {
+    pugi::xml_node names = root.append_child("definedNames");
+    for (const model::DefinedName& name : workbook.defined_names) {
+      pugi::xml_node node = names.append_child("definedName");
+      Attr(node, "name", XmlSafe(name.name));
+      // itab is a one-based sheet index; localSheetId is zero-based.
+      if (name.sheet_index > 0) {
+        Attr(node, "localSheetId", std::to_string(name.sheet_index - 1));
+      }
+      if (name.hidden) {
+        Attr(node, "hidden", "1");
+      }
+      const std::string text = XmlSafe(name.formula);
+      node.text().set(text.c_str());
+    }
   }
   return Serialize(document);
 }
@@ -927,7 +1051,7 @@ std::expected<std::vector<uint8_t>, Error> Write(
   parts.push_back(
       {"[Content_Types].xml", ContentTypesXml(sheets.size(), has_styles)});
   parts.push_back({"_rels/.rels", RootRelsXml()});
-  parts.push_back({"xl/workbook.xml", WorkbookXml(sheets)});
+  parts.push_back({"xl/workbook.xml", WorkbookXml(workbook, sheets)});
   parts.push_back({"xl/_rels/workbook.xml.rels",
                    WorkbookRelsXml(sheets.size(), has_styles)});
   for (size_t i = 0; i < sheets.size(); ++i) {
