@@ -42,23 +42,51 @@ unread, so a formula cell converts to nothing. `Blank`/`MulBlank` become
 
 ## Styles skeleton (M2 batch 2, 2026-11-03)
 
-### Only the XF/FORMAT/FONT skeleton is mapped
+### XF cells are mapped; font colours and diagonal borders are not
 
 `model::Styles` records the XF collection, custom FORMAT strings and FONT
 records. The writer emits `xl/styles.xml` with `<numFmts>` for every FORMAT id
 that ECMA-376 §18.8.30 does not define (all custom ids plus the locale-
-dependent 5-8 and 41-44), `<fonts>` and one `cellXfs` entry per XF, so each
-cell's `ixfe` is written as `s="<ixfe>"`. Number formats therefore now apply:
-a cell whose XF references built-in id 14 (date) or a custom `"0.00"` renders
-as such in a consumer.
+dependent 5-8 and 41-44), `<fonts>`, deduplicated `<fills>` and `<borders>`,
+and one `cellXfs` entry per XF, so each cell's `ixfe` is written as
+`s="<ixfe>"`. Fill pattern (`fls`), fill colours (`icvFore`/`icvBack`), the
+four border edges, alignment (`alc`/`alcV`/`trot`/`fWrap`/`cIndent`/
+`fShrinkToFit`) and protection (`fLocked`/`fHidden`) now reach the output.
 
-Fills, borders, alignment, protection and font colours are still defaulted
-(`fillId`/`borderId` 0, no `<color>`); M4 maps them. Style XFs (`fStyle` 1)
-are emitted verbatim as cellXfs entries so the index stays a direct
-passthrough; M4 may split them into `cellStyleXfs`. Column widths and row
-heights are still not emitted.
+Style XFs (`fStyle` 1) are emitted verbatim as cellXfs entries so the index
+stays a direct passthrough; they are not split into `cellStyleXfs`. Column
+widths and row heights are still not emitted. Font colours are still not
+written. Diagonal borders (`grbitDiag`, `dgDiag`, `icvDiag`) are parsed by
+neither the IR nor the writer: `<diagonal/>` is always empty, so a cell with
+a diagonal border loses it.
 
-**Plan:** M4 completes the visual mapping and geometry.
+**Plan:** font colours and diagonal borders in a later styles batch; the
+cellXfs split stays out of scope while `ixfe` is a direct index.
+
+### Reserved XF enumeration values fall back to the default
+
+The style sub-structures have a few values with no ECMA-376 counterpart:
+
+- `FillPattern` 19-63 (6-bit field) are reserved. They are reset to no fill
+  (`patternType="none"`) and counted; patterns 0-18 map 1:1 to ST_PatternType.
+- `BorderStyle` 14-15 are reserved. The affected edge is dropped (no line)
+  and `diagnostics.unmapped_xf_values` is incremented.
+- `XFPropTextRotation` 181-254 are reserved. The rotation is reset to 0 and
+  counted; 0-180 and 255 (vertical text) pass through unchanged.
+- `VertAlign` 5-7 are reserved. The alignment falls back to bottom (2) and is
+  counted.
+
+`HorizAlign` fills its 3-bit field exactly (0-7), so it has no reserved
+value. The counters are aggregated; no per-cell warning is produced for a
+style problem, because the same XF can back thousands of cells.
+
+Border and fill colours use 0 as "not specified" (no child element), 1-63 as
+palette RGB, and 64/65 as the system foreground/background indexed colours.
+A solid fill whose `icvBack` is unset is written with `<bgColor indexed="64"/>`,
+matching Excel's own output. PALETTE overrides 8-63 are applied to every
+emitted RGB colour.
+
+**Plan:** permanent; a producer that emits a reserved value is out of spec.
 
 ### FORMAT strings do not span Continue records
 

@@ -178,6 +178,10 @@ Every implemented record has a `kRecXxx` constant in
 | --- | --- | --- | --- | --- |
 | XF — `ifnt` / `ifmt` / `fStyle` / `ixfParent` | 0x00E0 | §2.4.173 | ✅ | `M2StylesTest.ParsesXfFontAndFormat` |
 | XF — collection order is the `ixfe` index | 0x00E0 | §2.5.19 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesCustomNumberFormatAndCellXf` |
+| XF — fill `fls` / `icvFore` / `icvBack` → `<fill><patternFill>` (`fgColor`/`bgColor`) | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfFill`, `WritesSolidFill`, `DeduplicatesIdenticalFills`, `FillRoundTripsThroughParserAndWriter` |
+| XF — borders `dgLeft`/`dgRight`/`dgTop`/`dgBottom` + `icv*` → `<border>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfBorder`, `WritesBorderEdges`, `DeduplicatesIdenticalBorders`, `BorderRoundTripsThroughParserAndWriter` |
+| XF — alignment `alc`/`fWrap`/`alcV`/`trot`/`cIndent`/`fShrinkToFit` → `<alignment>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfAlignment`, `WritesCellAlignment`, `WritesVerticalTextRotation`, `AlignmentRoundTripsThroughParserAndWriter` |
+| XF — protection `fLocked` / `fHidden` → `<protection>` | 0x00E0 | §2.4.173 | ✅ | `M4StylesTest.ParsesXfProtection`, `DefaultProtectionIsNotEmitted`, `WritesUnlockedHiddenProtection`, `ProtectionRoundTripsThroughParserAndWriter` |
 | Font — name, height, colour index, weight, attribute bits | 0x0031 | §2.4.146 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesFontFlagsAndFontId` |
 | Format — `ifmt` + compressed `XLUnicodeString` | 0x041E | §2.4.166 | ✅ | `ParsesXfFontAndFormat` |
 | Format — UTF-16 string (`fHighByte` 1) | 0x041E | §2.4.166 | ✅ | `DecodesUtf16FormatString` |
@@ -265,6 +269,7 @@ part.
 | Margin too short | `M4MarginsTest.MarginTooShortIsError` |
 | Page break count exceeds the limit / truncated array / inverted range | `M4PageBreaksTest.TruncatedBreakArrayIsError` |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
+| Reserved XF enum values (fill pattern 19-63, border style 14-15, text rotation 181-254, vertical alignment 5-7) | dropped to the SpreadsheetML default and counted in `diagnostics.unmapped_xf_values` (`M4StylesTest.ReservedFillPatternIsDroppedAndCounted`, `UnknownBorderStyleIsDroppedAndCounted`, `ReservedAlignmentValuesAreDropped`) |
 | FORMAT string past the end of its record | `M2StylesTest.FormatTruncatedStringIsError` |
 | FONT record / font name too short | `M2StylesTest.FontTooShortIsError`, `FontNamePastEndIsError` |
 | XF font index outside the FONT collection | `M2StylesTest.XfFontIndexOutOfRangeIsError`, `XfFontIndexWithoutFontsIsError` |

@@ -179,7 +179,8 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   collapses to Normal (M4 batch A, KNOWN-SIMPLIFICATIONS)
 - ✅ PALETTE 0x0092 → `<colors>/<indexedColors>` overrides for indexes 8..63
   (M4 batch A)
-- ☐ fills / borders / alignment / protection
+- ✅ fills / borders / alignment / protection → `<fill>`, `<border>`,
+  `<alignment>`, `<protection>` (M4 batch C)
 - ✅ column widths (COLINFO) and row heights (ROW) → `<cols>` / `<row>`;
   default width/height → `<sheetFormatPr>` (M2 batch 4). Geometry styles
   (`<col style>`, `<row s>`) are M4.
