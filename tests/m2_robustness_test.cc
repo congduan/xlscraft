@@ -245,21 +245,34 @@ Bytes FuzzSeedWorkbook() {
   return test::BuildWorkbook({{"Sheet1", 0, sheet_body}}, sst, globals);
 }
 
-// Mutation rounds for one seed. 300 iterations keep the whole sweep (3 entry
-// points x 8 seeds) around a few thousand parse attempts - well under a
-// second per entry point while covering every byte of the seed many times.
-constexpr int kFuzzIterations = 300;
+// Mutation rounds for one seed. Each round restarts from the freshly built
+// seed workbook and applies 1..3 chained mutations, so a mid-chain truncation
+// never collapses the remaining rounds onto an empty buffer. 300 rounds keep
+// the whole sweep (3 entry points x 8 seeds) around a few thousand parse
+// attempts - well under a second per entry point while covering every byte of
+// the seed many times.
+constexpr int kFuzzRounds = 300;
+constexpr int kFuzzMaxChain = 3;
+
+// The eight seeds every entry point sweeps. Distinct bit patterns exercise
+// different position/modulo sequences over the same structural surface.
+constexpr uint64_t kFuzzSeeds[] = {
+    1ull, 0xDEADBEEFull, 0x123456789ABCDEFull, 0x00C0FFEEull,
+    7ull, 0x5EED5EEDull, 0x0D15EA5Eull,        0x1111111111111111ull,
+};
 
 // ParseGlobals survives every mutation: rejection or clean success, never a
 // crash. Mutated boundsheet positions rarely land on real substreams, so a
 // successful globals parse is still a valid outcome here.
 TEST(M5FuzzTest, GlobalsSurvivesDeterministicMutations) {
-  for (const uint64_t seed :
-       {1ull, 0xDEADBEEFull, 0x123456789ABCDEFull, 0x00C0FFEEull}) {
+  for (const uint64_t seed : kFuzzSeeds) {
     FuzzRandom random(seed);
-    Bytes bytes = FuzzSeedWorkbook();
-    for (int i = 0; i < kFuzzIterations; ++i) {
-      Mutate(bytes, random);
+    for (int i = 0; i < kFuzzRounds; ++i) {
+      Bytes bytes = FuzzSeedWorkbook();
+      const int chain = 1 + static_cast<int>(random.Next() % kFuzzMaxChain);
+      for (int m = 0; m < chain; ++m) {
+        Mutate(bytes, random);
+      }
       auto workbook = ParseGlobals(bytes);
       if (!workbook.has_value()) {
         EXPECT_FALSE(workbook.error().message.empty()) << "seed " << seed;
@@ -271,12 +284,14 @@ TEST(M5FuzzTest, GlobalsSurvivesDeterministicMutations) {
 // ParseWorkbook - globals plus every reachable sheet substream - survives
 // the same sweep.
 TEST(M5FuzzTest, WholeWorkbookSurvivesDeterministicMutations) {
-  for (const uint64_t seed :
-       {7ull, 0x5EED5EEDull, 0x0D15EA5Eull, 0x1111111111111111ull}) {
+  for (const uint64_t seed : kFuzzSeeds) {
     FuzzRandom random(seed);
-    Bytes bytes = FuzzSeedWorkbook();
-    for (int i = 0; i < kFuzzIterations; ++i) {
-      Mutate(bytes, random);
+    for (int i = 0; i < kFuzzRounds; ++i) {
+      Bytes bytes = FuzzSeedWorkbook();
+      const int chain = 1 + static_cast<int>(random.Next() % kFuzzMaxChain);
+      for (int m = 0; m < chain; ++m) {
+        Mutate(bytes, random);
+      }
       auto workbook = ParseWorkbook(bytes);
       if (!workbook.has_value()) {
         EXPECT_FALSE(workbook.error().message.empty()) << "seed " << seed;
@@ -289,11 +304,14 @@ TEST(M5FuzzTest, WholeWorkbookSurvivesDeterministicMutations) {
 // out-of-range offsets are rejected, in-range ones are bounded by the
 // subspan logic itself.
 TEST(M5FuzzTest, SheetParserSurvivesMutatedStreamsAndOffsets) {
-  for (const uint64_t seed : {99ull, 0xABCDEF0123456789ull}) {
+  for (const uint64_t seed : kFuzzSeeds) {
     FuzzRandom random(seed);
-    Bytes bytes = FuzzSeedWorkbook();
-    for (int i = 0; i < kFuzzIterations; ++i) {
-      Mutate(bytes, random);
+    for (int i = 0; i < kFuzzRounds; ++i) {
+      Bytes bytes = FuzzSeedWorkbook();
+      const int chain = 1 + static_cast<int>(random.Next() % kFuzzMaxChain);
+      for (int m = 0; m < chain; ++m) {
+        Mutate(bytes, random);
+      }
       const uint32_t offset = static_cast<uint32_t>(
           random.Position(bytes.size() + 8) + (random.Next() % 2 ? 0 : 4));
       auto sheet = ParseSheet(bytes, offset);
@@ -364,11 +382,13 @@ TEST(M5FuzzTest, SheetSubstreamErrorsUseWholeStreamOffsets) {
 
   auto sheet = ParseSheet(stream, static_cast<uint32_t>(sheet_offset));
   ASSERT_FALSE(sheet.has_value()) << sheet.error().message;
-  EXPECT_NE(sheet.error().message.find("at offset"), std::string::npos)
-      << sheet.error().message;
-  const std::string reported =
-      sheet.error().message.substr(sheet.error().message.rfind(' ') + 1);
-  EXPECT_EQ(std::stoul(reported), sheet_offset + 20) << sheet.error().message;
+  // Exactly one stamp: the outer ParseSheet boundary annotates the handler
+  // error; no double "at offset" suffix may accumulate.
+  const std::string message = sheet.error().message;
+  const std::string suffix = "at offset " + std::to_string(sheet_offset + 20);
+  EXPECT_EQ(message.rfind(suffix) + suffix.size(), message.size()) << message;
+  EXPECT_EQ(message.find("at offset"), message.size() - suffix.size())
+      << message;
 }
 
 }  // namespace

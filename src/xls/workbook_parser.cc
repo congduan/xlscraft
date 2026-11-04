@@ -423,7 +423,8 @@ std::expected<void, Error> ReadSstChain(RecordStream& records, Record first,
   }
   auto strings = ParseSst(segments);
   if (!strings) {
-    return std::unexpected(std::move(strings.error()));
+    return std::unexpected(
+        ErrorAt(std::move(strings.error().message), first.offset));
   }
   workbook.sst_total = strings->total;
   workbook.sst = std::move(strings->strings);
@@ -454,7 +455,8 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
     switch (rec.id) {
       case kRecCalcCount: {
         if (rec.data.size() < 2) {
-          return std::unexpected(Error{"CALCCOUNT record too short"});
+          return std::unexpected(
+              ErrorAt("CALCCOUNT record too short", rec.offset));
         }
         calc.iterations = base::U16(rec.data, 0);
         calc.iterations_set = true;
@@ -463,11 +465,13 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
       }
       case kRecCalcMode: {
         if (rec.data.size() < 2) {
-          return std::unexpected(Error{"CALCMODE record too short"});
+          return std::unexpected(
+              ErrorAt("CALCMODE record too short", rec.offset));
         }
         const uint16_t mode = base::U16(rec.data, 0);
         if (mode != 0 && mode != 1 && mode != 0xFFFF) {
-          return std::unexpected(Error{"CALCMODE value is invalid"});
+          return std::unexpected(
+              ErrorAt("CALCMODE value is invalid", rec.offset));
         }
         calc.mode = mode;
         calc.mode_set = true;
@@ -476,11 +480,13 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
       }
       case kRecCalcPrecision: {
         if (rec.data.size() < 2) {
-          return std::unexpected(Error{"CALCPRECISION record too short"});
+          return std::unexpected(
+              ErrorAt("CALCPRECISION record too short", rec.offset));
         }
         const uint16_t value = base::U16(rec.data, 0);
         if (value > 1) {
-          return std::unexpected(Error{"CALCPRECISION value is not 0 or 1"});
+          return std::unexpected(
+              ErrorAt("CALCPRECISION value is not 0 or 1", rec.offset));
         }
         calc.full_precision = value != 0;
         calc.precision_set = true;
@@ -489,11 +495,13 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
       }
       case kRecCalcRefMode: {
         if (rec.data.size() < 2) {
-          return std::unexpected(Error{"CALCREFMODE record too short"});
+          return std::unexpected(
+              ErrorAt("CALCREFMODE record too short", rec.offset));
         }
         const uint16_t value = base::U16(rec.data, 0);
         if (value > 1) {
-          return std::unexpected(Error{"CALCREFMODE value is not 0 or 1"});
+          return std::unexpected(
+              ErrorAt("CALCREFMODE value is not 0 or 1", rec.offset));
         }
         calc.a1_mode = value != 0;
         calc.ref_mode_set = true;
@@ -502,13 +510,15 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
       }
       case kRecCalcDelta: {
         if (rec.data.size() < 8) {
-          return std::unexpected(Error{"CALCDELTA record too short"});
+          return std::unexpected(
+              ErrorAt("CALCDELTA record too short", rec.offset));
         }
         const uint64_t bits = base::U64(rec.data, 0);
         double delta = 0.0;
         std::memcpy(&delta, &bits, sizeof(delta));
         if (!std::isfinite(delta) || delta < 0.0) {
-          return std::unexpected(Error{"CALCDELTA value is out of range"});
+          return std::unexpected(
+              ErrorAt("CALCDELTA value is out of range", rec.offset));
         }
         calc.delta = delta;
         calc.delta_set = true;
@@ -517,11 +527,13 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
       }
       case kRecCalcIter: {
         if (rec.data.size() < 2) {
-          return std::unexpected(Error{"CALCITER record too short"});
+          return std::unexpected(
+              ErrorAt("CALCITER record too short", rec.offset));
         }
         const uint16_t value = base::U16(rec.data, 0);
         if (value > 1) {
-          return std::unexpected(Error{"CALCITER value is not 0 or 1"});
+          return std::unexpected(
+              ErrorAt("CALCITER value is not 0 or 1", rec.offset));
         }
         calc.iterate = value != 0;
         calc.iterate_set = true;
@@ -571,20 +583,23 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
     return std::unexpected(Error{"workbook stream is empty"});
   }
   if ((*first)->id != kRecBof) {
-    return std::unexpected(Error{"workbook globals do not start with BOF"});
+    return std::unexpected(
+        ErrorAt("workbook globals do not start with BOF", (*first)->offset));
   }
   if (const Bytes bof = (*first)->data; bof.size() < kBofFieldSize) {
-    return std::unexpected(Error{"BOF record too short"});
+    return std::unexpected(ErrorAt("BOF record too short", (*first)->offset));
   } else {
     // [MS-XLS] §2.4.21: the globals substream BOF has vers = 0x0600 (BIFF8)
     // and dt = 0x0005 (workbook globals).
     const uint16_t vers = base::U16(bof, 0);
     const uint16_t dt = base::U16(bof, 2);
     if (vers != kBofVersBiff8) {
-      return std::unexpected(Error{"BOF vers is not BIFF8 (0x0600)"});
+      return std::unexpected(
+          ErrorAt("BOF vers is not BIFF8 (0x0600)", (*first)->offset));
     }
     if (dt != kBofDtGlobals) {
-      return std::unexpected(Error{"BOF dt is not workbook globals (0x0005)"});
+      return std::unexpected(
+          ErrorAt("BOF dt is not workbook globals (0x0005)", (*first)->offset));
     }
   }
 
