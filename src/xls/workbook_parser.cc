@@ -72,18 +72,18 @@ constexpr uint16_t kXfStyleFlag = 0x0004;
 constexpr uint16_t kXfParentMask = 0xFFF0;
 constexpr uint16_t kXfParentShift = 4;
 
-// CellXF alignment: alc (3 bits), fWrap (1), alcV (3), fJustLast (1), then
-// trot (1 byte) and cIndent/fShrinkToFit/reserved1/iReadOrder (1 byte).
+// CellXF alignment: alc (3 bits), fWrap (1), alcV (3 bits), fJustLast (1),
+// then trot (1 byte) and cIndent/fShrinkToFit/reserved1/iReadOrder (1 byte).
 constexpr size_t kXfAlignOffset = 6;
 constexpr size_t kXfRotationOffset = 7;
 constexpr size_t kXfIndentOffset = 8;
 constexpr uint8_t kXfHorizontalMask = 0x07;
 constexpr uint8_t kXfWrapFlag = 0x08;
+constexpr uint8_t kXfJustLastFlag = 0x80;  // fJustLast, high bit of alc byte
 constexpr uint8_t kXfVerticalMask = 0x70;
 constexpr uint8_t kXfVerticalShift = 4;
 constexpr uint8_t kXfIndentMask = 0x0F;
 constexpr uint8_t kXfShrinkFlag = 0x10;
-constexpr uint8_t kXfJustLastFlag = 0x20;
 constexpr uint8_t kXfReadOrderMask = 0xC0;
 constexpr uint8_t kXfReadOrderShift = 6;
 constexpr uint8_t kMaxReadOrder = 2;          // iReadOrder 0..2
@@ -113,6 +113,11 @@ constexpr uint32_t kXfFillPatternMask = 0xFC000000;
 constexpr uint32_t kXfFillPatternShift = 26;
 constexpr uint8_t kMaxFillPattern = 18;  // FillPattern 0..18
 constexpr uint8_t kMaxBorderStyle = 13;  // BorderStyle 0..13
+// Defensive ceiling on FONT/XF records in the globals substream. Real
+// workbooks hold far fewer; the cap keeps a crafted stream from growing the
+// style tables (and the writer's dedup passes) without bound.
+constexpr size_t kMaxFontRecords = 4096;
+constexpr size_t kMaxXfRecords = 4096;
 constexpr uint16_t kXfFillForeColorMask = 0x007F;
 constexpr uint16_t kXfFillBackColorMask = 0x3F80;
 constexpr uint16_t kXfFillBackColorShift = 7;
@@ -259,6 +264,7 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
   xf.alignment.wrap = (align & kXfWrapFlag) != 0;
   xf.alignment.vertical =
       static_cast<uint8_t>((align & kXfVerticalMask) >> kXfVerticalShift);
+  xf.alignment.justify_last = (align & kXfJustLastFlag) != 0;
   if (xf.alignment.vertical > kMaxVerticalAlign) {
     xf.alignment.vertical = kDefaultVerticalAlign;
     ++diagnostics.unmapped_xf_values;
@@ -272,7 +278,6 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
   const uint8_t indent = data[kXfIndentOffset];
   xf.alignment.indent = indent & kXfIndentMask;
   xf.alignment.shrink_to_fit = (indent & kXfShrinkFlag) != 0;
-  xf.alignment.justify_last = (indent & kXfJustLastFlag) != 0;
   xf.alignment.reading_order =
       static_cast<uint8_t>((indent & kXfReadOrderMask) >> kXfReadOrderShift);
   if (xf.alignment.reading_order > kMaxReadOrder) {
@@ -367,6 +372,7 @@ std::expected<model::Font, Error> ParseFont(const Record& rec) {
   font.condense = (flags & kFontCondenseFlag) != 0;
   font.extend = (flags & kFontExtendFlag) != 0;
   font.color_index = base::U16(data, kFontColorOffset);
+  font.color_set = true;
   font.weight = base::U16(data, kFontWeightOffset);
   font.script = base::U16(data, kFontScriptOffset);
   font.underline = data[kFontUnderlineOffset];
@@ -625,6 +631,9 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
         break;
       }
       case kRecFont: {
+        if (workbook.styles.fonts.size() >= kMaxFontRecords) {
+          return std::unexpected(Error{"too many FONT records"});
+        }
         auto font = ParseFont(rec);
         if (!font) {
           return std::unexpected(std::move(font.error()));
@@ -641,6 +650,9 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
         break;
       }
       case kRecXf: {
+        if (workbook.styles.xfs.size() >= kMaxXfRecords) {
+          return std::unexpected(Error{"too many XF records"});
+        }
         auto xf = ParseXf(rec, workbook.diagnostics);
         if (!xf) {
           return std::unexpected(std::move(xf.error()));

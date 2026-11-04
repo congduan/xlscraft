@@ -103,7 +103,7 @@ struct Cell {
 // collected here so the mapping does not have to re-parse the binary later.
 struct Font {
   uint16_t height_twips = 0;  // dyHeight, 1/20 point
-  uint16_t color_index = 0;   // icv, palette index (M4 resolves it)
+  uint16_t color_index = 0;   // icv, palette index (0 = black when color_set)
   uint16_t weight = 400;      // bls; 700 and above renders bold
   uint16_t script = 0;        // sss: 0 normal, 1 superscript, 2 subscript
   uint8_t underline = 0;      // uls: 0 none, 1/0x21 single, 2/0x22 double
@@ -115,7 +115,10 @@ struct Font {
   bool shadow = false;        // grbit.fShadow
   bool condense = false;      // grbit.fCondense
   bool extend = false;        // grbit.fExtend
-  std::string name;           // fontName, UTF-8
+  // False for directly constructed fonts so the writer omits <color>; true
+  // once a FONT record was decoded (icv 0 is explicit black, 0x7FFF automatic).
+  bool color_set = false;
+  std::string name;  // fontName, UTF-8
 };
 
 // Fill ([MS-XLS] §2.5.20 CellXF): the fls pattern plus the two IcvXF colour
