@@ -344,9 +344,9 @@ TEST(M4StylesTest, ReservedAlignmentValuesAreDropped) {
 TEST(M4StylesTest, ParsesJustLastAndReadingOrder) {
   Bytes globals;
   Rec(globals, kRecFont, FontPayload("Arial"));
-  // cIndent = 0, fShrinkToFit = 0, fJustLast = 1, iReadOrder = 2 (RTL).
-  const uint8_t indent = 0x20 | (2 << 6);
-  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, indent, 0, 0, 0));
+  // fJustLast = 1 (high bit of the alc byte) with alc = 7 (justify, required
+  // when fJustLast is set), iReadOrder = 2 (RTL).
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0x80 | 7, 0, 2 << 6, 0, 0, 0));
 
   auto workbook = ParseWorkbook(
       BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
@@ -354,6 +354,7 @@ TEST(M4StylesTest, ParsesJustLastAndReadingOrder) {
   ASSERT_EQ(workbook->styles.xfs.size(), 1u);
   const model::XfAlignment& alignment = workbook->styles.xfs[0].alignment;
   EXPECT_TRUE(alignment.justify_last);
+  EXPECT_EQ(alignment.horizontal, 7);
   EXPECT_EQ(alignment.reading_order, 2);
   EXPECT_TRUE(alignment.applied);
 }
@@ -524,6 +525,31 @@ TEST(M4StylesTest, AutomaticFontColorIsNotWritten) {
   model::Font font;
   font.name = "Arial";
   font.color_index = 0x7FFF;  // Icv: automatic (window text)
+  const std::string styles = StylesXmlOf(WorkbookWithFont(font));
+
+  EXPECT_EQ(styles.find("<color"), std::string::npos) << styles;
+}
+
+TEST(M4StylesTest, DecodedBlackFontColorIsWritten) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial", 200, false, false, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.fonts.size(), 1u);
+  EXPECT_TRUE(workbook->styles.fonts[0].color_set);
+
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<font><color rgb=\"FF000000\"/><sz val=\"10\"/>"
+                        "<name val=\"Arial\"/></font>"),
+            std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, ConstructedFontWithoutColourOmitsColorElement) {
+  model::Font font;  // color_set defaults to false
+  font.name = "Arial";
   const std::string styles = StylesXmlOf(WorkbookWithFont(font));
 
   EXPECT_EQ(styles.find("<color"), std::string::npos) << styles;
