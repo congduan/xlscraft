@@ -365,5 +365,55 @@ TEST(M4StylesTest, AlignmentRoundTripsThroughParserAndWriter) {
       << styles;
 }
 
+TEST(M4StylesTest, ParsesXfProtection) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // fLocked = 0, fHidden = 1.
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0002, 0, 0, 0, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  EXPECT_FALSE(workbook->styles.xfs[0].locked);
+  EXPECT_TRUE(workbook->styles.xfs[0].hidden);
+}
+
+TEST(M4StylesTest, DefaultProtectionIsNotEmitted) {
+  const std::string styles = StylesXmlOf(WorkbookWithXf(model::Xf{}));
+  EXPECT_EQ(styles.find("<protection"), std::string::npos) << styles;
+  EXPECT_EQ(styles.find("applyProtection"), std::string::npos) << styles;
+}
+
+TEST(M4StylesTest, WritesUnlockedHiddenProtection) {
+  model::Xf xf;
+  xf.locked = false;
+  xf.hidden = true;
+  const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
+
+  EXPECT_NE(styles.find("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" "
+                        "borderId=\"0\" xfId=\"0\" applyProtection=\"1\">"
+                        "<protection locked=\"0\" hidden=\"1\"/></xf>"),
+            std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, ProtectionRoundTripsThroughParserAndWriter) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0002, 0, 0, 0, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecNumber, NumberCell(0, 0, 0, 1.0)}})}},
+      Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<protection locked=\"0\" hidden=\"1\"/>"),
+            std::string::npos)
+      << styles;
+}
+
 }  // namespace
 }  // namespace xlscraft::xls

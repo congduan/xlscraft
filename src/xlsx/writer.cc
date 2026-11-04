@@ -706,6 +706,18 @@ void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
     Attr(node, "applyAlignment", "1");
     AppendAlignment(node, xf.alignment);
   }
+  // SpreadsheetML's defaults are locked, not hidden; emit the element only
+  // when the BIFF8 flags differ.
+  if (!xf.locked || xf.hidden) {
+    Attr(node, "applyProtection", "1");
+    pugi::xml_node protection = node.append_child("protection");
+    if (!xf.locked) {
+      Attr(protection, "locked", "0");
+    }
+    if (xf.hidden) {
+      Attr(protection, "hidden", "1");
+    }
+  }
 }
 
 // Indexed colours 0..63 of SpreadsheetML's default palette. A BIFF8 PALETTE
