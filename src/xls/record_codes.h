@@ -50,6 +50,24 @@ inline constexpr uint16_t kRecString = 0x0207;      // §2.4.207 String
 inline constexpr uint16_t kRecArray = 0x0221;       // §2.4.19 Array
 inline constexpr uint16_t kRecSharedFmla = 0x04BC;  // §2.4.232 SharedFmla
 
+// M4 batch A — workbook globals records. Section numbers follow [MS-XLS]
+// v7.0 §2.4; docs/RECORD-INDEX.md groups them by domain.
+inline constexpr uint16_t kRecWindow1 = 0x003D;       // §2.4.345 Window1
+inline constexpr uint16_t kRecDate1904 = 0x0022;      // §2.4.77 Date1904
+inline constexpr uint16_t kRecWriteAccess = 0x005C;   // §2.4.349 WriteAccess
+inline constexpr uint16_t kRecSupBook = 0x01AE;       // §2.4.271 SupBook
+inline constexpr uint16_t kRecExternSheet = 0x0017;   // §2.4.106 ExternSheet
+inline constexpr uint16_t kRecExternName = 0x0023;    // §2.4.105 ExternName
+inline constexpr uint16_t kRecLbl = 0x0018;           // §2.4.150 Lbl
+inline constexpr uint16_t kRecStyle = 0x0293;         // §2.4.269 Style
+inline constexpr uint16_t kRecPalette = 0x0092;       // §2.4.188 Palette
+inline constexpr uint16_t kRecXct = 0x0059;           // §2.4.352 XCT
+inline constexpr uint16_t kRecCrn = 0x005A;           // §2.4.65 CRN
+inline constexpr uint16_t kRecFileSharing = 0x005B;   // §2.4.118 FileSharing
+inline constexpr uint16_t kRecHLink = 0x01B8;         // §2.4.140 HLink
+inline constexpr uint16_t kRecFnGroupCount = 0x009C;  // §2.4.30
+inline constexpr uint16_t kRecMsoDrawingGroup = 0x00EB;  // §2.4.171
+
 }  // namespace xlscraft::xls
 
 #endif  // SRC_XLS_RECORD_CODES_H_

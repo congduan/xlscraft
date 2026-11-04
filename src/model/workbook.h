@@ -137,12 +137,23 @@ struct NumberFormat {
   std::string code;  // stFormat, UTF-8
 };
 
+// A named cell style ([MS-XLS] §2.4.269 Style). Built-in styles carry no
+// name string in the record; `name` holds the synthesized ECMA-376 name.
+struct NamedStyle {
+  std::string name;           // UTF-8
+  uint16_t xf_index = 0;      // ixfe: index into Styles::xfs
+  bool builtin = false;       // grbit.fBuiltIn
+  uint8_t builtin_id = 0;     // BuiltInStyle.istyBuiltIn
+  uint8_t outline_level = 0;  // BuiltInStyle.iLevel
+};
+
 // The workbook's style tables in record order. A record's position is its
 // index: XF.ifnt indexes `fonts` and Cell.xf_index indexes `xfs`.
 struct Styles {
   std::vector<Font> fonts;
   std::vector<Xf> xfs;
   std::vector<NumberFormat> number_formats;
+  std::vector<NamedStyle> named_styles;  // STYLE records in record order
 };
 
 // ColInfo ([MS-XLS] §2.4.53): formatting for a range of columns. `width_256`
@@ -214,6 +225,52 @@ inline bool IsWritable(SheetType type) {
   return type == SheetType::kWorksheet;
 }
 
+// Window1 ([MS-XLS] §2.4.345): geometry and view flags of one workbook
+// window. Positions and sizes are in twips, the unit SpreadsheetML
+// bookViews/workbookView expects as well.
+struct WindowGeometry {
+  int16_t x = 0;                          // xWn
+  int16_t y = 0;                          // yWn
+  int16_t width = 0;                      // dxWn
+  int16_t height = 0;                     // dyWn
+  bool hidden = false;                    // grbit.fHidden
+  bool very_hidden = false;               // grbit.fVeryHidden
+  bool iconic = false;                    // grbit.fIconic
+  bool show_horizontal_scrollbar = true;  // fDspHScroll
+  bool show_vertical_scrollbar = true;    // fDspVScroll
+  bool show_tabs = true;                  // fBotAdornment
+  uint16_t active_tab = 0;                // itabCur
+  uint16_t first_tab = 0;                 // itabFirst
+  uint16_t selected_tabs = 1;             // ctabSel
+  uint16_t tab_ratio = 600;  // wTabRatio, per mille of the scroll bar width
+};
+
+// A defined name ([MS-XLS] §2.4.150 Lbl) rendered to SpreadsheetML formula
+// text. `sheet_index` is the record's one-based itab, 0 for a global name.
+struct DefinedName {
+  std::string name;          // UTF-8
+  std::string formula;       // A1 text without a leading '='
+  uint16_t sheet_index = 0;  // itab; 0 = workbook scope
+  bool hidden = false;       // grbit.fHidden
+};
+
+// A colour in the custom workbook palette ([MS-XLS] §2.5.177 LongRGB).
+struct RgbColor {
+  uint8_t red = 0;
+  uint8_t green = 0;
+  uint8_t blue = 0;
+};
+
+// Non-fatal conditions met while decoding the globals substream. One warning
+// per record would be unbounded on hostile input, so the parser only keeps
+// counters; the conditions themselves are documented in
+// docs/KNOWN-SIMPLIFICATIONS.md.
+struct Diagnostics {
+  uint32_t unknown_records = 0;        // globals records with no handler
+  uint32_t external_link_records = 0;  // SupBook/ExternSheet/ExternName
+  uint32_t skipped_defined_names = 0;  // Lbl not renderable by this batch
+};
+
 // Format-neutral workbook globals ([MS-XLS] §2.1.7.2). Layers above the
 // parser see this type only, never raw BIFF records.
 struct Workbook {
@@ -223,6 +280,12 @@ struct Workbook {
   std::vector<std::string> sst;    // unique shared strings, UTF-8, SST order
   uint32_t sst_total = 0;          // SST cstTotal: references incl. duplicates
   Styles styles;                   // FONT/XF/FORMAT tables in record order
+  std::vector<WindowGeometry> windows;     // WINDOW1 records in record order
+  bool date1904 = false;                   // DATE1904 f1904DateSystem
+  std::vector<DefinedName> defined_names;  // LBL records that rendered
+  std::vector<RgbColor> palette;           // PALETTE overrides, index 8 onward
+  uint16_t builtin_fn_group_count = 0;     // BUILTINFNGROUPCOUNT count
+  Diagnostics diagnostics;                 // aggregated skip counters
 };
 
 }  // namespace xlscraft::model

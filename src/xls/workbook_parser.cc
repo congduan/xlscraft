@@ -25,6 +25,7 @@
 
 #include "base/binary.h"
 #include "base/charset.h"
+#include "xls/globals_records.h"
 #include "xls/record_codes.h"
 #include "xls/sheet_parser.h"
 #include "xls/sst.h"
@@ -374,9 +375,79 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
         workbook.styles.xfs.push_back(*xf);
         break;
       }
+      case kRecWindow1: {
+        auto window = detail::ParseWindow1(rec);
+        if (!window) {
+          return std::unexpected(std::move(window.error()));
+        }
+        workbook.windows.push_back(*window);
+        break;
+      }
+      case kRecDate1904: {
+        auto date1904 = detail::ParseDate1904(rec);
+        if (!date1904) {
+          return std::unexpected(std::move(date1904.error()));
+        }
+        workbook.date1904 = *date1904;
+        break;
+      }
+      case kRecLbl: {
+        auto name = detail::ParseLbl(rec);
+        if (!name) {
+          return std::unexpected(std::move(name.error()));
+        }
+        if (*name) {
+          workbook.defined_names.push_back(std::move(**name));
+        } else {
+          ++workbook.diagnostics.skipped_defined_names;
+        }
+        break;
+      }
+      case kRecStyle: {
+        auto style = detail::ParseStyle(rec);
+        if (!style) {
+          return std::unexpected(std::move(style.error()));
+        }
+        workbook.styles.named_styles.push_back(std::move(*style));
+        break;
+      }
+      case kRecPalette: {
+        auto palette = detail::ParsePalette(rec);
+        if (!palette) {
+          return std::unexpected(std::move(palette.error()));
+        }
+        workbook.palette = std::move(*palette);
+        break;
+      }
+      case kRecFnGroupCount: {
+        auto count = detail::ParseBuiltInFnGroupCount(rec);
+        if (!count) {
+          return std::unexpected(std::move(count.error()));
+        }
+        workbook.builtin_fn_group_count = *count;
+        break;
+      }
+      // External-reference records describe links into other workbooks. The
+      // converter writes values, not links, so they are skipped as a group
+      // and only counted (the count surfaces coverage gaps).
+      case kRecSupBook:
+      case kRecExternSheet:
+      case kRecExternName:
+        ++workbook.diagnostics.external_link_records;
+        break;
+      // Recognized records with no SpreadsheetML counterpart in this batch.
+      case kRecWriteAccess:  // author metadata is not carried over
+      case kRecXct:          // external cell cache; values are not written
+      case kRecCrn:
+      case kRecFileSharing:      // read-only recommendation, no IR field
+      case kRecMsoDrawingGroup:  // drawing container, M4 batch B
+      case kRecHLink:            // worksheet-level record, M4 batch B
+        break;
       default:
         // Unknown records are skipped: RecordStream already consumed exactly
-        // `rec.size` payload bytes.
+        // `rec.size` payload bytes. One warning per record would be unbounded,
+        // so only the aggregate is kept.
+        ++workbook.diagnostics.unknown_records;
         break;
     }
   }
