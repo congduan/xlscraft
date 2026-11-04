@@ -507,12 +507,16 @@ does not produce a corrupt package.
 **Plan:** M6 detects FILEPASS while parsing globals and rejects with a
 dedicated reason; no de-obfuscation is promised here.
 
-### Non-finite cached values reject the package
+### Non-finite cached values map to #NUM! (M5)
 
-One file (`49761.xls`) has a NaN/Inf cached number. SpreadsheetML has no NaN
-literal, so `FormatNumber` fails and the whole write is rejected.
+One baseline file (`49761.xls`) has a NaN/Inf cached number. SpreadsheetML
+has no NaN/Inf literal. The parser now turns the cell into a `#NUM!` error
+cell and records a warning; the writer has the same fallback for any
+non-finite `Number` that reaches it directly. The package is never rejected
+for this condition.
 
-**Plan:** map non-finite results to `#NUM!` or skip that cell with a warning.
+**Plan:** landed in M5; no silent value is invented beyond the Excel error
+literal.
 
 ### Malformed record payloads stay strict
 

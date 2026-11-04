@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -102,6 +103,21 @@ std::expected<std::string, std::string> ConvertSheet(const Bytes& body) {
     return std::unexpected(package.error().message);
   }
   return Part(*package, "xl/worksheets/sheet1.xml");
+}
+
+TEST(M3XlsxTest, NonFiniteCachedNumberWritesNumError) {
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(
+      body, kRecFormula,
+      FormulaPayload(0, 0, 0x0000, std::numeric_limits<double>::quiet_NaN()));
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ConvertSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error();
+  EXPECT_NE(sheet->find("<c r=\"A1\" t=\"e\"><f>3</f><v>#NUM!</v></c>"),
+            std::string::npos)
+      << *sheet;
 }
 
 TEST(M3XlsxTest, StringCachedFormulaWritesStrValue) {

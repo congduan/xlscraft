@@ -187,8 +187,8 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ graceful degradation — an unsupported formula token keeps the cell with
   its cached value and records a warning instead of rejecting the workbook;
   an orphan cached `String` is skipped with a warning; a `ColInfo` range
-  outside A..IV is ignored with a warning; direct RPN parsing (tests) stays
-  strict
+  outside A..IV is ignored with a warning; NaN/Inf numbers become `#NUM!`
+  cells instead of failing the write; direct RPN parsing (tests) stays strict
 - ☐ corruption messages carry stream offset
 
 ### 6.6 Encryption

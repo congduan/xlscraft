@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <variant>
 #include <vector>
@@ -60,6 +61,26 @@ TEST(M2CellTest, DecodesNumber) {
   EXPECT_EQ(cell.xf_index, 15);
   ASSERT_TRUE(std::holds_alternative<model::Number>(cell.value));
   EXPECT_DOUBLE_EQ(AsNumber(cell).value, 3.5);
+}
+
+TEST(M2CellTest, NonFiniteNumberBecomesNumError) {
+  // SpreadsheetML has no NaN/Inf literal; both degrade to #NUM! with a
+  // warning instead of rejecting the package.
+  auto workbook = ParseOneSheet({
+      {kRecNumber,
+       NumberCell(0, 0, 0, std::numeric_limits<double>::quiet_NaN())},
+      {kRecNumber,
+       NumberCell(0, 1, 0, std::numeric_limits<double>::infinity())},
+  });
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets[0].cells.size(), 2u);
+  for (const model::Cell& cell : workbook->sheets[0].cells) {
+    const auto* error = std::get_if<model::ErrorValue>(&cell.value);
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->code, 0x24);
+  }
+  ASSERT_EQ(workbook->sheets[0].warnings.size(), 2u);
+  EXPECT_NE(workbook->sheets[0].warnings[0].find("#NUM!"), std::string::npos);
 }
 
 TEST(M2CellTest, DecodesRkPureInteger) {

@@ -99,6 +99,10 @@ constexpr int64_t kTwoTo32 = 0x100000000LL;
 // BIFF8 grid limit: columns A..IV (256 columns). Rows fit the u16 field.
 constexpr uint16_t kMaxCol = 255;
 
+// BErr #NUM! ([MS-XLS] §2.5.198.2): SpreadsheetML has no NaN/Inf literal, so
+// non-finite cached numbers are written as this error value.
+constexpr uint8_t kNumErrorCode = 0x24;
+
 // ColInfo ([MS-XLS] §2.4.53): colFirst (2), colLast (2), coldx (2), ixfe (2),
 // grbit (2), unused2 (2). The grbit bits used here are fHidden and fUserSet;
 // outline level, best fit and phonetic flags are M4 scope.
@@ -274,6 +278,21 @@ std::string CellName(uint16_t row, uint16_t col) {
   return name + std::to_string(row + 1);
 }
 
+// Replaces a non-finite numeric cell with #NUM! and records why. BIFF8 can
+// carry NaN/Inf in a NUMBER/RK field; SpreadsheetML cannot represent either,
+// and one such cell must not reject the package.
+void DegradeNonFiniteNumber(model::Cell* cell, const char* record_name,
+                            std::vector<std::string>& warnings) {
+  auto* number = std::get_if<model::Number>(&cell->value);
+  if (number == nullptr || std::isfinite(number->value)) {
+    return;
+  }
+  warnings.push_back(std::string(record_name) + " at " +
+                     CellName(cell->row, cell->col) +
+                     " has a non-finite value; wrote #NUM!");
+  cell->value = model::ErrorValue{kNumErrorCode};
+}
+
 // FormulaText's cached-result kind from a FormulaCell ([MS-XLS] §2.5.267).
 model::FormulaText ToFormulaText(FormulaCell formula,
                                  std::vector<std::string>* warnings) {
@@ -284,6 +303,16 @@ model::FormulaText ToFormulaText(FormulaCell formula,
   out.string_value = std::move(formula.string_value);
   out.bool_value = formula.bool_value;
   out.error_code = formula.error_code;
+  if (out.result_kind == model::FormulaText::ResultKind::kNumber &&
+      !std::isfinite(out.number_value)) {
+    out.result_kind = model::FormulaText::ResultKind::kError;
+    out.error_code = kNumErrorCode;
+    if (warnings != nullptr) {
+      warnings->push_back("cached number at " +
+                          CellName(formula.row, formula.col) +
+                          " is not finite; wrote #NUM!");
+    }
+  }
   if (auto text = FormulaToText(formula.expression)) {
     out.text = std::move(*text);
   } else if (warnings != nullptr) {
@@ -1176,6 +1205,7 @@ std::expected<void, Error> AppendCells(
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }
+      DegradeNonFiniteNumber(&*cell, "NUMBER", warnings);
       cells.push_back(std::move(*cell));
       return {};
     }
@@ -1184,6 +1214,7 @@ std::expected<void, Error> AppendCells(
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }
+      DegradeNonFiniteNumber(&*cell, "RK", warnings);
       cells.push_back(std::move(*cell));
       return {};
     }
@@ -1191,6 +1222,9 @@ std::expected<void, Error> AppendCells(
       auto batch = ParseMulRk(rec);
       if (!batch) {
         return std::unexpected(std::move(batch.error()));
+      }
+      for (model::Cell& cell : *batch) {
+        DegradeNonFiniteNumber(&cell, "MULRK", warnings);
       }
       cells.insert(cells.end(), std::make_move_iterator(batch->begin()),
                    std::make_move_iterator(batch->end()));

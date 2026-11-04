@@ -250,6 +250,7 @@ part.
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
 | All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |
 | Formula record too short / cce past the record / bad RPN | `M3FormulaTest.TruncatedFormulaIsError`, `CceBeyondRecordDegradesToCachedValue`, `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError`; unsupported tokens keep the cell with a cached value and a warning (`UnsupportedTokenDegradesToCachedValue`) |
+| Non-finite NUMBER/RK/FORMULA cache (NaN/Inf) | `M2CellTest.NonFiniteNumberBecomesNumError`, `M3SheetFormulaTest.NonFiniteCachedNumberBecomesNumError`; e2e `M3XlsxTest.NonFiniteCachedNumberWritesNumError`, writer fallback `M2LayoutTest.WriterMapsNonFiniteIrNumberToNumError` |
 | STRING without a parked FORMULA / STRING characters past the record | An orphan STRING is skipped with a warning (`M3SheetFormulaTest.OrphanStringIsSkippedWithWarning`, `OrphanStringDoesNotConsumeTheNextFormula`, `OrphanStringWithTruncatedPayloadIsSkipped`); truncated characters still reject (`StringTruncatedCharactersAreError`) |
 | ARRAY header too short / cce past the record / inverted range | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError` |
 | SHRFMLA without a preceding FORMULA / truncated rgce | `M3SharedTest.SharedFmlaWithoutFormulaIsError`, `SharedFmlaRgceTruncatedIsError` |
@@ -267,7 +268,7 @@ part.
 | XF font index outside the FONT collection | `M2StylesTest.XfFontIndexOutOfRangeIsError`, `XfFontIndexWithoutFontsIsError` |
 | Cell `ixfe` outside the XF collection (parser) | `M2StylesTest.CellXfIndexOutOfRangeIsError` |
 | Cell `ixfe` / XF font index outside the tables (writer) | `M2XlsxTest.RejectsCellXfOutOfRange`, `RejectsXfFontOutOfRange` |
-| Non-finite Number/RK value (writer) | `M2XlsxTest.RejectsNonFiniteNumbers` |
+| Non-finite Number/RK value (writer) | `M2XlsxTest.MapsNonFiniteNumbersToNumError`; parser-side mapping in `M2CellTest.NonFiniteNumberBecomesNumError` |
 | Unknown BoolErr error code (writer) | `M2XlsxTest.RejectsUnknownErrorCode` |
 | Cell references an unknown shared string (writer) | `M1XlsxTest.RejectsCellWithUnknownSharedString` |
 | Workbook with no worksheet (writer) | `M1XlsxTest.RejectsWorkbookWithoutWorksheet` |

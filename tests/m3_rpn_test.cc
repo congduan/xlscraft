@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -395,6 +396,35 @@ TEST(M3FormulaTest, FormulaToTextEscapesQuotes) {
   auto text = FormulaToText(*ast);
   ASSERT_TRUE(text);
   EXPECT_EQ(*text, "\"a\"\"b\"\"c\"");
+}
+
+TEST(M3SheetFormulaTest, NonFiniteCachedNumberBecomesNumError) {
+  Bytes formula;
+  xls::test::Put16(formula, 0);
+  xls::test::Put16(formula, 0);
+  xls::test::Put16(formula, 0);                      // ixfe
+  xls::test::Put64(formula, 0x7FF8000000000000ULL);  // quiet NaN
+  xls::test::Put16(formula, 0x0000);                 // number cache
+  xls::test::Put32(formula, 0);                      // chn
+  const Bytes rgce = {0x1E, 0x03, 0x00};             // ptgInt 3
+  xls::test::Put16(formula, static_cast<uint16_t>(rgce.size()));
+  formula.insert(formula.end(), rgce.begin(), rgce.end());
+
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecFormula, formula);
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 1u);
+  const auto* text = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(text, nullptr);
+  EXPECT_EQ(text->result_kind, model::FormulaText::ResultKind::kError);
+  EXPECT_EQ(text->error_code, 0x24);
+  EXPECT_EQ(text->text, "3");
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("#NUM!"), std::string::npos);
 }
 
 TEST(M3SheetFormulaTest, UnsupportedFormulaKeepsCellAndWarns) {

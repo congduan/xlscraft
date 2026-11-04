@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -87,6 +88,17 @@ model::RowInfo RowHeight(uint16_t row, uint16_t height_twips) {
   info.row = row;
   info.height_twips = height_twips;
   return info;
+}
+
+TEST(M2LayoutTest, WriterMapsNonFiniteIrNumberToNumError) {
+  // Defence in depth: even if an IR Number bypasses the parser, the writer
+  // emits #NUM! instead of failing the package.
+  model::Workbook workbook = OneCellWorkbook();
+  std::get<model::Number>(workbook.sheets[0].cells[0].value).value =
+      std::numeric_limits<double>::infinity();
+  const std::string xml = SheetXml(workbook);
+  EXPECT_NE(xml.find("t=\"e\""), std::string::npos) << xml;
+  EXPECT_NE(xml.find("#NUM!"), std::string::npos) << xml;
 }
 
 TEST(M2LayoutTest, DecodesColumnInfo) {

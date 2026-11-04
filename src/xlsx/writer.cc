@@ -288,6 +288,11 @@ std::expected<std::optional<CellOutput>, Error> RenderCellValue(
     return CellOutput{"inlineStr", inline_text->text, true, ""};
   }
   if (const auto* number = std::get_if<model::Number>(&cell.value)) {
+    if (!std::isfinite(number->value)) {
+      // BIFF8 can carry NaN/Inf, SpreadsheetML cannot. Degrade rather than
+      // failing the whole package.
+      return CellOutput{"e", std::string(*ErrorText(0x24)), false, ""};
+    }
     auto formatted = FormatNumber(number->value);
     if (!formatted) {
       return std::unexpected(std::move(formatted.error()));
@@ -312,6 +317,11 @@ std::expected<std::optional<CellOutput>, Error> RenderCellValue(
     out.formula = formula->text;
     switch (formula->result_kind) {
       case model::FormulaText::ResultKind::kNumber: {
+        if (!std::isfinite(formula->number_value)) {
+          out.type = "e";
+          out.text = std::string(*ErrorText(0x24));
+          break;
+        }
         auto formatted = FormatNumber(formula->number_value);
         if (!formatted) {
           return std::unexpected(std::move(formatted.error()));

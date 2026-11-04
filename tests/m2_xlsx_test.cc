@@ -136,22 +136,24 @@ TEST(M2XlsxTest, NormalizesNegativeZero) {
   EXPECT_EQ(sheet.find("-0"), std::string::npos) << sheet;
 }
 
-TEST(M2XlsxTest, RejectsNonFiniteNumbers) {
+TEST(M2XlsxTest, MapsNonFiniteNumbersToNumError) {
   {
     model::Workbook workbook;
     workbook.sheets.push_back(Sheet(
         "N", {NumberCell(0, 0, std::numeric_limits<double>::quiet_NaN())}));
-    auto package = Write(workbook);
-    ASSERT_FALSE(package.has_value());
-    EXPECT_NE(package.error().message.find("finite"), std::string::npos);
+    const std::string sheet = SheetXml(workbook);
+    EXPECT_NE(sheet.find("<c r=\"A1\" t=\"e\"><v>#NUM!</v></c>"),
+              std::string::npos)
+        << sheet;
   }
   {
     model::Workbook workbook;
     workbook.sheets.push_back(Sheet(
         "N", {NumberCell(0, 0, std::numeric_limits<double>::infinity())}));
-    auto package = Write(workbook);
-    ASSERT_FALSE(package.has_value());
-    EXPECT_NE(package.error().message.find("finite"), std::string::npos);
+    const std::string sheet = SheetXml(workbook);
+    EXPECT_NE(sheet.find("<c r=\"A1\" t=\"e\"><v>#NUM!</v></c>"),
+              std::string::npos)
+        << sheet;
   }
 }
 
