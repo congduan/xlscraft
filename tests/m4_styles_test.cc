@@ -151,7 +151,7 @@ TEST(M4StylesTest, SolidFillWithoutBackColorUsesDefaultBackground) {
   const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
 
   EXPECT_NE(styles.find("<patternFill patternType=\"solid\"><fgColor "
-                        "rgb=\"FFFFFF00\"/><bgColor indexed=\"64\"/>"),
+                        "rgb=\"FFFFFF00\"/><bgColor indexed=\"65\"/>"),
             std::string::npos)
       << styles;
 }
@@ -341,9 +341,67 @@ TEST(M4StylesTest, ReservedAlignmentValuesAreDropped) {
   EXPECT_EQ(workbook->diagnostics.unmapped_xf_values, 2u);
 }
 
+TEST(M4StylesTest, ParsesJustLastAndReadingOrder) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // cIndent = 0, fShrinkToFit = 0, fJustLast = 1, iReadOrder = 2 (RTL).
+  const uint8_t indent = 0x20 | (2 << 6);
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, indent, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  const model::XfAlignment& alignment = workbook->styles.xfs[0].alignment;
+  EXPECT_TRUE(alignment.justify_last);
+  EXPECT_EQ(alignment.reading_order, 2);
+  EXPECT_TRUE(alignment.applied);
+}
+
+TEST(M4StylesTest, ReservedReadingOrderIsDroppedAndCounted) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // alcV = 2 (bottom, the default) so only iReadOrder = 3 (reserved) is set.
+  const uint8_t indent = 3 << 6;
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 2 << 4, 0, indent, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const model::XfAlignment& alignment = workbook->styles.xfs[0].alignment;
+  EXPECT_EQ(alignment.reading_order, 0);
+  EXPECT_FALSE(alignment.applied);
+  EXPECT_EQ(workbook->diagnostics.unmapped_xf_values, 1u);
+}
+
+TEST(M4StylesTest, WritesJustLastLineAndReadingOrder) {
+  model::Xf xf;
+  xf.alignment = model::XfAlignment{0, 2, 0, 0, 2, false, false, true, true};
+  const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
+  EXPECT_NE(
+      styles.find("<alignment justifyLastLine=\"1\" readingOrder=\"2\"/>"),
+      std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, IcvAutoAliasFoldsToSystemForeground) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // icvFore = 0x48 (IcvXF automatic alias) via the 7-bit field; the parser
+  // folds it to 0x40 = 64 before the writer sees it.
+  const uint16_t fill_colors = 0x48;
+  Rec(globals, kRecXf,
+      XfBody(0, 0, 0x0001, 0, 0, 0, 0, 0x01000000, fill_colors));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  EXPECT_EQ(workbook->styles.xfs[0].fill.fore_color, 64);
+}
+
 TEST(M4StylesTest, WritesCellAlignment) {
   model::Xf xf;
-  xf.alignment = model::XfAlignment{2, 1, 45, 3, true, true, true};
+  xf.alignment = model::XfAlignment{2, 1, 45, 3, 0, true, true, false, true};
   const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
 
   EXPECT_NE(styles.find("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" "
@@ -358,7 +416,7 @@ TEST(M4StylesTest, WritesCellAlignment) {
 
 TEST(M4StylesTest, WritesVerticalTextRotation) {
   model::Xf xf;
-  xf.alignment = model::XfAlignment{0, 2, 255, 0, false, false, true};
+  xf.alignment = model::XfAlignment{0, 2, 255, 0, 0, false, false, false, true};
   const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
 
   EXPECT_NE(styles.find("<alignment textRotation=\"255\"/>"), std::string::npos)
