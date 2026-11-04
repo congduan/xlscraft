@@ -83,6 +83,10 @@ constexpr uint8_t kXfVerticalMask = 0x70;
 constexpr uint8_t kXfVerticalShift = 4;
 constexpr uint8_t kXfIndentMask = 0x0F;
 constexpr uint8_t kXfShrinkFlag = 0x10;
+constexpr uint8_t kXfJustLastFlag = 0x20;
+constexpr uint8_t kXfReadOrderMask = 0xC0;
+constexpr uint8_t kXfReadOrderShift = 6;
+constexpr uint8_t kMaxReadOrder = 2;          // iReadOrder 0..2
 constexpr uint8_t kMaxHorizontalAlign = 7;    // HorizAlign 0..7
 constexpr uint8_t kDefaultVerticalAlign = 2;  // bottom
 constexpr uint8_t kMaxVerticalAlign = 4;      // VertAlign 0..4
@@ -112,6 +116,14 @@ constexpr uint8_t kMaxBorderStyle = 13;  // BorderStyle 0..13
 constexpr uint16_t kXfFillForeColorMask = 0x007F;
 constexpr uint16_t kXfFillBackColorMask = 0x3F80;
 constexpr uint16_t kXfFillBackColorShift = 7;
+// IcvXF ([MS-XLS] §2.5.20) allows 0x48 as an alias of 0x40, the system
+// foreground. The writer only understands 0..65, so fold the alias here.
+constexpr uint8_t kIcvAutoColorAlias = 0x48;
+constexpr uint8_t kIcvSystemForeground = 0x40;
+
+uint8_t IcvOrSystemForeground(uint8_t index) {
+  return index == kIcvAutoColorAlias ? kIcvSystemForeground : index;
+}
 
 // FORMAT ([MS-XLS] §2.4.166): ifmt (2), then stFormat as an XLUnicodeString
 // (cch u16, flags u8, characters).
@@ -260,11 +272,19 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
   const uint8_t indent = data[kXfIndentOffset];
   xf.alignment.indent = indent & kXfIndentMask;
   xf.alignment.shrink_to_fit = (indent & kXfShrinkFlag) != 0;
-  xf.alignment.applied = xf.alignment.horizontal != 0 ||
-                         xf.alignment.vertical != kDefaultVerticalAlign ||
-                         xf.alignment.rotation != 0 ||
-                         xf.alignment.indent != 0 || xf.alignment.wrap ||
-                         xf.alignment.shrink_to_fit;
+  xf.alignment.justify_last = (indent & kXfJustLastFlag) != 0;
+  xf.alignment.reading_order =
+      static_cast<uint8_t>((indent & kXfReadOrderMask) >> kXfReadOrderShift);
+  if (xf.alignment.reading_order > kMaxReadOrder) {
+    xf.alignment.reading_order = 0;
+    ++diagnostics.unmapped_xf_values;
+  }
+  xf.alignment.applied =
+      xf.alignment.horizontal != 0 ||
+      xf.alignment.vertical != kDefaultVerticalAlign ||
+      xf.alignment.rotation != 0 || xf.alignment.indent != 0 ||
+      xf.alignment.reading_order != 0 || xf.alignment.justify_last ||
+      xf.alignment.wrap || xf.alignment.shrink_to_fit;
 
   const uint32_t border = base::U32(data, kXfBorderOffset);
   xf.border.left_style =
@@ -275,16 +295,17 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
       BorderStyleOrNone((border & kXfBorderTopStyleMask) >> 8, diagnostics);
   xf.border.bottom_style =
       BorderStyleOrNone((border & kXfBorderBottomStyleMask) >> 12, diagnostics);
-  xf.border.left_color = static_cast<uint8_t>(
-      (border & kXfBorderLeftColorMask) >> kXfBorderLeftColorShift);
-  xf.border.right_color = static_cast<uint8_t>(
-      (border & kXfBorderRightColorMask) >> kXfBorderRightColorShift);
+  xf.border.left_color =
+      static_cast<uint8_t>(IcvOrSystemForeground(static_cast<uint8_t>(
+          (border & kXfBorderLeftColorMask) >> kXfBorderLeftColorShift)));
+  xf.border.right_color = IcvOrSystemForeground(static_cast<uint8_t>(
+      (border & kXfBorderRightColorMask) >> kXfBorderRightColorShift));
 
   const uint32_t border_colors = base::U32(data, kXfBorderColorsOffset);
-  xf.border.top_color =
-      static_cast<uint8_t>(border_colors & kXfBorderTopColorMask);
-  xf.border.bottom_color = static_cast<uint8_t>(
-      (border_colors & kXfBorderBottomColorMask) >> kXfBorderBottomColorShift);
+  xf.border.top_color = IcvOrSystemForeground(
+      static_cast<uint8_t>(border_colors & kXfBorderTopColorMask));
+  xf.border.bottom_color = IcvOrSystemForeground(static_cast<uint8_t>(
+      (border_colors & kXfBorderBottomColorMask) >> kXfBorderBottomColorShift));
   xf.border.applied = xf.border.left_style != 0 || xf.border.right_style != 0 ||
                       xf.border.top_style != 0 || xf.border.bottom_style != 0;
 
@@ -295,9 +316,10 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
     ++diagnostics.unmapped_xf_values;
   }
   const uint16_t fill_colors = base::U16(data, kXfFillColorsOffset);
-  xf.fill.fore_color = static_cast<uint8_t>(fill_colors & kXfFillForeColorMask);
-  xf.fill.back_color = static_cast<uint8_t>(
-      (fill_colors & kXfFillBackColorMask) >> kXfFillBackColorShift);
+  xf.fill.fore_color = IcvOrSystemForeground(
+      static_cast<uint8_t>(fill_colors & kXfFillForeColorMask));
+  xf.fill.back_color = IcvOrSystemForeground(static_cast<uint8_t>(
+      (fill_colors & kXfFillBackColorMask) >> kXfFillBackColorShift));
   xf.fill.applied = xf.fill.pattern != 0;
   return xf;
 }

@@ -151,8 +151,10 @@ struct XfAlignment {
   uint8_t vertical = 2;        // alcV: VertAlign, 2 = bottom
   uint8_t rotation = 0;        // trot: XFPropTextRotation (§2.5.289)
   uint8_t indent = 0;          // cIndent
+  uint8_t reading_order = 0;   // iReadOrder: 0 context, 1 LTR, 2 RTL
   bool wrap = false;           // fWrap
   bool shrink_to_fit = false;  // fShrinkToFit
+  bool justify_last = false;   // fJustLast: justify the last text line
   bool applied = false;        // any field differs from the default
 };
 
