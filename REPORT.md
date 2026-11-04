@@ -2,7 +2,7 @@
 
 - Baseline: `6500a61` (docs(M3): formula record ledger, simplifications,
   milestone flags)
-- Final: `f7c871f` (plus parallel M4 batch A commits, see "Concurrent work")
+- Final: `1d6e583` (merge of parallel M4 batches, see "Concurrent work")
 - Branch: `main`, **not pushed**
 - Date: 2026-11-04
 
@@ -10,7 +10,7 @@
 
 | # | Gate | Result |
 | --- | --- | --- |
-| 1 | Full `ctest` green, ≥8 new cases, total ≥225 | **PASS** — 255/255, 12 new M3 cases in this batch (16 including the carried-over M3 xlsx cases) |
+| 1 | Full `ctest` green, ≥8 new cases, total ≥225 | **PASS** — 286/286 after merging both parallel M4 batches; 12 new M3 cases in this batch (16 including the carried-over M3 xlsx cases) |
 | 2 | LibreOffice CSV matches formula values | **PASS** — source `.xls` CSV and converted `.xlsx` CSV are byte-identical: `1,2 / 2,yes / 3,` |
 | 3 | `git diff -- src/cfb src/base` empty | **PASS** — empty output |
 | 4 | format-check | **PASS** — `clang-format --dry-run --Werror` clean on every `src/` and `tests/` C++ file |
@@ -21,9 +21,9 @@
 ```
 $ ctest --test-dir build --output-on-failure
 ...
-100% tests passed, 0 tests failed out of 255
+100% tests passed, 0 tests failed out of 286
 
-Total Test time (real) =   3.68 sec
+Total Test time (real) =   3.64 sec
 ```
 
 New cases in this batch:
@@ -188,8 +188,14 @@ No M2 must-fix items remained for this batch.
   test probes Calc capability and skips cleanly on hosts without it.
 - A parallel M4 batch A agent shared this working tree for part of the
   session (commits `703d2eb`…`27e3fa2`). My changes were staged with
-  index-only patches so its files were never overwritten. The final tree
-  contains both batches and all 255 tests pass.
+  index-only patches so its files were never overwritten.
+- M4 batch B (`edd0044` and earlier) was merged from `b/main` at the end.
+  The merge conflicts (`workbook.h`, `writer.cc`, `record_codes.h`,
+  `tests/CMakeLists.txt`, both ledgers) were resolved as additive unions:
+  `Workbook` keeps both the globals fields and `CalcSettings`, `WorkbookXml`
+  takes the workbook, sheets and calc arguments, and the dispatchers keep
+  both record families. The final tree is the union of M3 + M4A + M4B and
+  all 286 tests pass.
 
 ## 7. Known limitations (documented)
 
