@@ -645,6 +645,43 @@ void AppendFont(pugi::xml_node fonts, const model::Font& font) {
   }
 }
 
+// ECMA-376 §18.18.40/§18.18.88 ST_HorizontalAlignment and ST_VerticalAlignment.
+// The BIFF8 HorizAlign/VertAlign values share this order; an out-of-range
+// value is omitted rather than guessed.
+constexpr std::string_view kHorizontalAlignments[] = {
+    "general", "left",    "center",           "right",
+    "fill",    "justify", "centerContinuous", "distributed",
+};
+constexpr std::string_view kVerticalAlignments[] = {
+    "top", "center", "bottom", "justify", "distributed",
+};
+
+void AppendAlignment(pugi::xml_node xf, const model::XfAlignment& alignment) {
+  pugi::xml_node node = xf.append_child("alignment");
+  if (alignment.horizontal != 0 &&
+      alignment.horizontal < std::size(kHorizontalAlignments)) {
+    Attr(node, "horizontal", kHorizontalAlignments[alignment.horizontal]);
+  }
+  if (alignment.vertical != 2 &&
+      alignment.vertical < std::size(kVerticalAlignments)) {
+    Attr(node, "vertical", kVerticalAlignments[alignment.vertical]);
+  }
+  // trot uses the same encoding as ST_TextRotation for 0..180 and 255.
+  if (alignment.rotation != 0 &&
+      (alignment.rotation <= 180 || alignment.rotation == 255)) {
+    Attr(node, "textRotation", std::to_string(alignment.rotation));
+  }
+  if (alignment.wrap) {
+    Attr(node, "wrapText", "1");
+  }
+  if (alignment.indent != 0) {
+    Attr(node, "indent", std::to_string(alignment.indent));
+  }
+  if (alignment.shrink_to_fit) {
+    Attr(node, "shrinkToFit", "1");
+  }
+}
+
 void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
                   uint16_t fill_id, uint16_t border_id) {
   pugi::xml_node node = cell_xfs.append_child("xf");
@@ -664,6 +701,10 @@ void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
   }
   if (border_id != 0) {
     Attr(node, "applyBorder", "1");
+  }
+  if (xf.alignment.applied) {
+    Attr(node, "applyAlignment", "1");
+    AppendAlignment(node, xf.alignment);
   }
 }
 

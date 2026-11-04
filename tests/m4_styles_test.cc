@@ -282,5 +282,88 @@ TEST(M4StylesTest, BorderRoundTripsThroughParserAndWriter) {
   EXPECT_NE(styles.find("borderId=\"1\""), std::string::npos) << styles;
 }
 
+TEST(M4StylesTest, ParsesXfAlignment) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // alc = 2 (center), fWrap = 1, alcV = 1 (center), trot = 45,
+  // cIndent = 3, fShrinkToFit = 1.
+  const uint8_t align = 2 | 0x08 | (1 << 4);
+  const uint8_t indent = 3 | 0x10;
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, align, 45, indent, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  const model::XfAlignment& alignment = workbook->styles.xfs[0].alignment;
+  EXPECT_TRUE(alignment.applied);
+  EXPECT_EQ(alignment.horizontal, 2);
+  EXPECT_EQ(alignment.vertical, 1);
+  EXPECT_EQ(alignment.rotation, 45);
+  EXPECT_EQ(alignment.indent, 3);
+  EXPECT_TRUE(alignment.wrap);
+  EXPECT_TRUE(alignment.shrink_to_fit);
+}
+
+TEST(M4StylesTest, ReservedAlignmentValuesAreDropped) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // alcV = 5 is reserved; trot = 200 is reserved.
+  const uint8_t align = static_cast<uint8_t>(5 << 4);
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, align, 200, 0, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  const model::XfAlignment& alignment = workbook->styles.xfs[0].alignment;
+  EXPECT_EQ(alignment.vertical, 2);
+  EXPECT_EQ(alignment.rotation, 0);
+  EXPECT_FALSE(alignment.applied);
+  EXPECT_EQ(workbook->diagnostics.unmapped_xf_values, 2u);
+}
+
+TEST(M4StylesTest, WritesCellAlignment) {
+  model::Xf xf;
+  xf.alignment = model::XfAlignment{2, 1, 45, 3, true, true, true};
+  const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
+
+  EXPECT_NE(styles.find("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" "
+                        "borderId=\"0\" xfId=\"0\" applyAlignment=\"1\">"
+                        "<alignment horizontal=\"center\" "
+                        "vertical=\"center\" textRotation=\"45\" "
+                        "wrapText=\"1\" indent=\"3\" shrinkToFit=\"1\"/>"
+                        "</xf>"),
+            std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, WritesVerticalTextRotation) {
+  model::Xf xf;
+  xf.alignment = model::XfAlignment{0, 2, 255, 0, false, false, true};
+  const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
+
+  EXPECT_NE(styles.find("<alignment textRotation=\"255\"/>"), std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, AlignmentRoundTripsThroughParserAndWriter) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  const uint8_t align = 3 | 0x08 | (2 << 4);  // right, wrap, bottom
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, align, 0, 0, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecNumber, NumberCell(0, 0, 0, 1.0)}})}},
+      Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<alignment horizontal=\"right\" wrapText=\"1\"/>"),
+            std::string::npos)
+      << styles;
+}
+
 }  // namespace
 }  // namespace xlscraft::xls
