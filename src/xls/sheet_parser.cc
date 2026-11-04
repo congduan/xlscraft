@@ -105,7 +105,8 @@ constexpr uint8_t kNumErrorCode = 0x24;
 
 // ColInfo ([MS-XLS] §2.4.53): colFirst (2), colLast (2), coldx (2), ixfe (2),
 // grbit (2), unused2 (2). The grbit bits used here are fHidden and fUserSet;
-// outline level, best fit and phonetic flags are M4 scope.
+// outline level and fCollapsed are decoded below, best fit and phonetic
+// flags stay unmapped.
 constexpr size_t kColInfoSize = 12;
 constexpr size_t kColInfoFirstOffset = 0;
 constexpr size_t kColInfoLastOffset = 2;
@@ -114,6 +115,12 @@ constexpr size_t kColInfoXfOffset = 6;
 constexpr size_t kColInfoFlagsOffset = 8;
 constexpr uint16_t kColInfoHiddenFlag = 0x0001;
 constexpr uint16_t kColInfoUserSetFlag = 0x0002;
+// grbit bits 8..10 carry the outline level, bit 12 is fCollapsed; the
+// SpreadsheetML outline cap is 7 (ECMA-376 §18.3.1.13).
+constexpr uint16_t kColInfoOutlineMask = 0x0700;
+constexpr uint16_t kColInfoOutlineShift = 8;
+constexpr uint16_t kColInfoCollapsedFlag = 0x1000;
+constexpr uint8_t kMaxOutlineLevel = 7;
 
 // Row ([MS-XLS] §2.4.221): rw through unused1 (12 bytes), the option byte,
 // reserved3 (1 byte, MUST be 1), then ixfe_val and the border flags.
@@ -127,6 +134,11 @@ constexpr size_t kRowXfOffset = 14;
 constexpr uint8_t kRowHiddenFlag = 0x20;
 constexpr uint8_t kRowCustomHeightFlag = 0x40;
 constexpr uint8_t kRowFormattedFlag = 0x80;
+// The full grbit is the 16-bit word at kRowOptionOffset: bits 0..2 are the
+// outline level and bit 4 is fCollapsed ([MS-XLS] §2.4.221).
+constexpr uint16_t kRowFlagsOffset = 12;
+constexpr uint16_t kRowOutlineMask = 0x0007;
+constexpr uint16_t kRowCollapsedFlag = 0x0010;
 constexpr uint16_t kRowXfMask = 0x0FFF;
 constexpr uint16_t kRowMinHeight = 2;
 constexpr uint16_t kRowMaxHeight = 8192;
@@ -816,6 +828,12 @@ std::expected<std::optional<model::ColumnInfo>, Error> ParseColInfo(
   const uint16_t flags = base::U16(rec.data, kColInfoFlagsOffset);
   column.hidden = (flags & kColInfoHiddenFlag) != 0;
   column.user_set = (flags & kColInfoUserSetFlag) != 0;
+  const uint16_t outline =
+      (flags & kColInfoOutlineMask) >> kColInfoOutlineShift;
+  column.outline_level = outline > kMaxOutlineLevel
+                             ? kMaxOutlineLevel
+                             : static_cast<uint8_t>(outline);
+  column.collapsed = (flags & kColInfoCollapsedFlag) != 0;
   return std::optional<model::ColumnInfo>{column};
 }
 
@@ -845,6 +863,11 @@ std::expected<model::RowInfo, Error> ParseRow(const Record& rec) {
   row.hidden = (options & kRowHiddenFlag) != 0;
   row.custom_height = (options & kRowCustomHeightFlag) != 0;
   row.formatted = (options & kRowFormattedFlag) != 0;
+  // The outline bits live in the high byte of the grbit word, which the
+  // option byte never sees, so read the full word for them.
+  const uint16_t flags = base::U16(rec.data, kRowFlagsOffset);
+  row.outline_level = static_cast<uint8_t>(flags & kRowOutlineMask);
+  row.collapsed = (flags & kRowCollapsedFlag) != 0;
   row.xf_index = row.formatted
                      ? static_cast<uint16_t>(base::U16(rec.data, kRowXfOffset) &
                                              kRowXfMask)

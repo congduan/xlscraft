@@ -46,11 +46,19 @@ using xlsx::test::Part;
 // ColInfo.grbit ([MS-XLS] §2.4.53).
 constexpr uint16_t kColHidden = 0x0001;
 constexpr uint16_t kColUserSet = 0x0002;
+// ColInfo grbit bits 8..10 carry the outline level, bit 12 is fCollapsed
+// ([MS-XLS] §2.4.53; product behavior per LibreOffice impop.cxx Colinfo()).
+constexpr uint16_t kColOutlineLevel1 = 1 << 8;
+constexpr uint16_t kColCollapsed = 0x1000;
 
 // Row option byte ([MS-XLS] §2.4.221).
 constexpr uint8_t kRowHidden = 0x20;
 constexpr uint8_t kRowCustomHeight = 0x40;
 constexpr uint8_t kRowFormatted = 0x80;
+// Row grbit (the 16-bit word at offset 12; the option byte is its low half):
+// bits 0..2 are the outline level, bit 4 is fCollapsed ([MS-XLS] §2.4.221).
+constexpr uint16_t kRowOutlineLevel2 = 2;
+constexpr uint16_t kRowCollapsed = 0x0010;
 
 // DefaultRowHeight.grbit ([MS-XLS] §2.4.87).
 constexpr uint16_t kDefaultRowUnsynced = 0x0001;
@@ -144,6 +152,31 @@ TEST(M2LayoutTest, DecodesHiddenRow) {
   const model::RowInfo& row = workbook->sheets[0].rows[0];
   EXPECT_TRUE(row.hidden);
   EXPECT_FALSE(row.custom_height);
+}
+
+TEST(M2LayoutTest, DecodesRowOutlineLevelAndCollapsed) {
+  // Row grbit bits 0..2 are the outline level and bit 4 is fCollapsed
+  // ([MS-XLS] §2.4.221); both map to SpreadsheetML <row> attributes.
+  auto workbook = ParseOneSheet(
+      {{kRecRow, RowPayload(6, 255, 0, kRowOutlineLevel2 | kRowCollapsed)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const model::RowInfo& row = workbook->sheets[0].rows[0];
+  EXPECT_EQ(row.outline_level, 2);
+  EXPECT_TRUE(row.collapsed);
+  EXPECT_FALSE(row.hidden);
+}
+
+TEST(M2LayoutTest, DecodesColumnOutlineLevelAndCollapsed) {
+  // ColInfo grbit bits 8..10 are the outline level and bit 12 is fCollapsed
+  // ([MS-XLS] §2.4.53); both map to SpreadsheetML <col> attributes.
+  auto workbook = ParseOneSheet(
+      {{kRecColInfo,
+        ColInfoPayload(2, 5, 2560, 0, kColOutlineLevel1 | kColCollapsed)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const model::ColumnInfo& column = workbook->sheets[0].columns[0];
+  EXPECT_EQ(column.outline_level, 1);
+  EXPECT_TRUE(column.collapsed);
+  EXPECT_FALSE(column.hidden);
 }
 
 TEST(M2LayoutTest, IgnoresRowXfWhenNotFormatted) {

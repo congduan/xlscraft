@@ -212,12 +212,14 @@ struct Styles {
 // by 256 and adds SpreadsheetML's 5-pixel cell padding before emitting
 // <col width>.
 struct ColumnInfo {
-  uint16_t first = 0;      // colFirst, zero-based
-  uint16_t last = 0;       // colLast, zero-based
-  uint16_t width_256 = 0;  // coldx
-  uint16_t xf_index = 0;   // ixfe: index into Workbook::styles.xfs
-  bool hidden = false;     // fHidden
-  bool user_set = false;   // fUserSet: width differs from DefColWidth
+  uint16_t first = 0;         // colFirst, zero-based
+  uint16_t last = 0;          // colLast, zero-based
+  uint16_t width_256 = 0;     // coldx
+  uint16_t xf_index = 0;      // ixfe: index into Workbook::styles.xfs
+  bool hidden = false;        // fHidden
+  bool user_set = false;      // fUserSet: width differs from DefColWidth
+  uint8_t outline_level = 0;  // grbit bits 8..10 ([MS-XLS] §2.4.53)
+  bool collapsed = false;     // grbit.fCollapsed ([MS-XLS] §2.4.53)
 };
 
 // Row ([MS-XLS] §2.4.221): height and visibility of one row. `height_twips`
@@ -229,6 +231,8 @@ struct RowInfo {
   bool hidden = false;         // fDyZero
   bool custom_height = false;  // fUnsynced
   bool formatted = false;      // fGhostDirty
+  uint8_t outline_level = 0;   // grbit bits 0..2 ([MS-XLS] §2.4.221)
+  bool collapsed = false;      // grbit.fCollapsed ([MS-XLS] §2.4.221)
 };
 
 // Ref8 ([MS-XLS] §2.5.208): a rectangular range of cells, zero-based and
