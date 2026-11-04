@@ -72,10 +72,12 @@ Every implemented record has a `kRecXxx` constant in
 | --- | --- | --- | --- | --- |
 | ColInfo — `colFirst` / `colLast` / `coldx` / `ixfe` | 0x007D | §2.4.53 | ✅ | `M2LayoutTest.DecodesColumnInfo` |
 | ColInfo — `fHidden` / `fUserSet` → `hidden` / `customWidth` | 0x007D | §2.4.53 | ✅ | `DecodesColumnInfo`, `WritesColumnWidthAndFlags`, `WritesHiddenColumn` |
+| ColInfo — `ixfe` → `<col style customFormat>` | 0x007D | §2.4.53, ECMA-376 §18.3.1.13 | ✅ | `WritesColumnStyleWhenXfPresent`, `OmitsColumnStyleWhenXfIsZero`, `OmitsColumnStyleWithoutXfs` |
 | `<col min max width>` (coldx/256 verbatim; coldx already includes the 5 px padding) | — | ECMA-376 §18.3.1.13 | ✅ | `WritesColumnWidthAsStoredColdx`, `WritesColumnWidthAndFlags`, `ConvertsLayoutWorkbookEndToEnd` |
 | Row — `rw` / `miyRw` / `ixfe_val` | 0x0208 | §2.4.221 | ✅ | `M2LayoutTest.DecodesRowHeightAndFlags` |
 | Row — `fUnsynced` → `customHeight`, `fDyZero` → `hidden` | 0x0208 | §2.4.221 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells` |
 | Row — `ixfe_val` ignored unless `fGhostDirty` | 0x0208 | §2.4.221 | ✅ | `IgnoresRowXfWhenNotFormatted` |
+| Row — `ixfe_val` → `<row s customFormat>` when `fGhostDirty` | 0x0208 | §2.4.221, ECMA-376 §18.3.1.61 | ✅ | `WritesRowStyleWhenFormatted`, `OmitsRowStyleWhenNotFormatted`, `FormattedRowWithoutCellsStillEmitsRow`, `OmitsRowStyleWithoutXfs` |
 | `<row r ht customHeight hidden>` | — | ECMA-376 §18.3.1.73 | ✅ | `WritesRowHeightAndCustomFlag`, `WritesHiddenRowWithoutCells`, `WritesAutoRowHeightWhenDiffersFromDefault`, `OmitsRowHeightWhenEqualsDefault` |
 | DefColWidth → `sheetFormatPr/@defaultColWidth` | 0x0055 | §2.4.89 | ◐ | `DecodesDefaultGeometry`, `WritesSheetFormatPr`; emitted only when DEFAULTROWHEIGHT exists, see KNOWN-SIMPLIFICATIONS |
 | DefaultRowHeight → `sheetFormatPr/@defaultRowHeight` | 0x0225 | §2.4.87 | ✅ | `DecodesDefaultGeometry`, `WritesSheetFormatPr` |

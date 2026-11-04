@@ -222,17 +222,15 @@ written as `ht` when it differs from `DefaultRowHeight` even though
 **Plan:** M4 derives MDW from the workbook's Normal font; the height mapping
 is permanent.
 
-### Column and row XF styles are parsed but not written
+### Column and row XF styles
 
-`ColInfo.ixfe` and `Row.ixfe_val` are bounds-checked against the XF collection
-and a non-zero index must reference a cell XF (`fStyle` 0), never a style XF
-([MS-XLS] §2.5.168 IXFCell). They are kept in the IR, but `<col style>` and
-`<row s customFormat>` are M4 scope, so column defaults and row formats do not
-survive conversion yet. `fBestFit`, `fPhonetic`, outline level and collapsed
-state are not modelled. A row's `ixfe_val` is only read when `fGhostDirty` is
-set, as §2.4.221 requires.
-
-**Plan:** M4 writes the geometry styles through the style model.
+Landed: a non-zero `ColInfo.ixfe` writes `<col style>` + `customFormat="1"`
+(ECMA-376 §18.3.1.13) and a formatted row (`fGhostDirty`, §2.4.221) writes
+`<row s>` + `customFormat="1"` (§18.3.1.61); both require a styles part and a
+cell-XF index, and a formatted row without cells still emits its `<row>`.
+See `M2LayoutTest.WritesColumnStyleWhenXfPresent` /
+`WritesRowStyleWhenFormatted` and their omission counterparts. Still not
+modelled: `fBestFit`, `fPhonetic`, outline level and collapsed state.
 
 ### Default column width alone is dropped
 

@@ -185,7 +185,7 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   `<protection>` (M4 batch C + diagonal batch)
 - ✅ column widths (COLINFO) and row heights (ROW) → `<cols>` / `<row>`;
   default width/height → `<sheetFormatPr>` (M2 batch 4). Geometry styles
-  (`<col style>`, `<row s>`) are M4.
+  (`<col style>`, `<row s>`) landed with the M4 geometry batch.
 
 ### 6.5 Robustness
 - ☐ deterministic fuzz (record mutation)
