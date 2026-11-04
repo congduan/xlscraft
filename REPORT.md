@@ -1,220 +1,251 @@
-# M3 batch 2 — 共享公式完善 + 端到端验证
+# Real-world corpus gate — Apache POI HSSF baseline
 
-- Baseline: `6500a61` (docs(M3): formula record ledger, simplifications,
-  milestone flags)
-- Final code state: `1d6e583` (merge of parallel M4 batches; later commits are report/ledger edits)
-- Branch: `main`; this session ran no `git push`. An external
-  orchestrator advanced `origin/main` to the merge commit `1d6e583`; the two
-  report commits after it remain local.
+- Baseline HEAD: `bae99bc` (286 synthetic tests green, no real `.xls` ever run)
 - Date: 2026-11-04
+- Branch: `main`; this session ran no `git push`
+- Corpus: `/home/ubuntu/xlscraft-corpus/poi-hssf/` (outside the repo)
+- Result: **100 files, 67 converted, 0 warnings, 33 clean rejections, 0
+  crashes**
 
-## 1. Acceptance matrix
+## 1. Acceptance summary
 
 | # | Gate | Result |
 | --- | --- | --- |
-| 1 | Full `ctest` green, ≥8 new cases, total ≥225 | **PASS** — 286/286 after merging both parallel M4 batches; 12 new M3 cases in this batch (16 including the carried-over M3 xlsx cases) |
-| 2 | LibreOffice CSV matches formula values | **PASS** — source `.xls` CSV and converted `.xlsx` CSV are byte-identical: `1,2 / 2,yes / 3,` |
-| 3 | `git diff -- src/cfb src/base` empty | **PASS** — empty output |
-| 4 | format-check | **PASS** — `clang-format --dry-run --Werror` clean on every `src/` and `tests/` C++ file |
-| 5 | Split commits, no push | **PASS** (see caveat in "Concurrent work") — 11 M3 commits since baseline, no push |
+| 1 | Corpus ≥50 real CFB `.xls` | **PASS** — 100 files, all OLE2 magic, md5-unique |
+| 2 | Full `ctest` green, existing 286 tests no regression | **PASS** — 287/287 (286 gtest + `corpus_hssf_smoke`) |
+| 3 | Zero crashes; every rejection registered | **PASS** — 0 crashes/timeouts; 33/33 listed in §4 and clustered in KNOWN-SIMPLIFICATIONS |
+| 4 | First baseline numbers in REPORT.md | **PASS** — §4 |
+| 5 | Split commits, not pushed | **PASS** — §7 |
 
-### 1.1 Raw ctest
+## 2. Corpus
+
+Source: `apache/poi`, `test-data/spreadsheet/` (HSSF samples produced by
+Excel from the 1990s–2010s). It is the spreadsheet sibling of the
+`poi-test-data` directory doccraft uses, not the same files.
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse \
+    https://github.com/apache/poi /tmp/poi-sparse
+cd /tmp/poi-sparse
+git sparse-checkout set test-data/spreadsheet
+```
+
+The directory holds 418 `.xls`; 397 are ≤500 KiB. Selection keeps files that
+`file(1)` identifies as Microsoft Excel with a CFB container, drops POI's
+`clusterfuzz-*` fuzz cases (corrupted inputs rather than Excel output), sorts
+by size and takes the 100 smallest. md5 deduplication removed one duplicate.
+The sparse clone was deleted after extraction; only `.xls` files were copied.
+
+Raw corpus checks:
+
+```
+$ ls *.xls | wc -l
+100
+$ md5sum *.xls | awk '{print $1}' | sort -u | wc -l
+100
+$ du -sh .
+1.5M
+$ ls -S | head -1
+44840.xls              # 16,896 bytes: keeps the whole gate fast
+# OLE2 signature d0 cf 11 e0 a1 b1 1a e1 on every file
+$ for f in *.xls; do head -c8 "$f" | xxd -p; done | grep -c d0cf11e0a1b11ae1
+100
+```
+
+### Security note on the external `cf1688e` commit
+
+An external main-control commit (`cf1688e`) purged 18 files as "non-CFB /
+disguised `.xlsb`" after a malware alert. That classification came from
+`file(1)` text: for these 18 valid workbooks `file` abbreviates the
+description to `CDFV2 Microsoft Excel` instead of `Composite Document File
+V2 ...`. All 18 carry the OLE2 magic above, and all 100 corpus files were
+re-checked with magic bytes. They were restored by re-running the documented
+selection; the gate itself now also rejects anything without the OLE2 magic
+before invoking the converter.
+
+The sample named in the alert
+(`rde.imf.ru_..._vodootvedenie_2020.xlsb.xls`) is a ZIP-based `.xlsb`
+disguised with an extra `.xls` suffix. It was never selected (it fails the
+CFB check) and was deleted from the sparse clone immediately. Corpus files
+are only opened by the converter, never executed.
+
+## 3. Harness
+
+The repository has no user-facing CLI yet (M0–M4 deliver libraries; the CLI
+is M7). `tests/corpus_convert.cc` is therefore a **test-only** driver that
+wires the production chain exactly as the CLI will:
+
+```
+CfbReader::Open -> ReadStream("Workbook") -> xls::ParseWorkbook -> xlsx::Write
+```
+
+It accepts `convert <in.xls> -o <out.xlsx>` and returns:
+
+| Exit | Meaning | stdout |
+| --- | --- | --- |
+| 0 | converted | `WARN <sheet>: <text>` per parser warning |
+| 1 | clean rejection | `REJECT <layer>: <reason>` |
+| 2 | usage / local I/O failure (counted as a gate failure) | — |
+| signal / timeout / other | crash | — |
+
+`tests/corpus_smoke.py` runs every file with a 60 s per-file timeout and
+classifies the result as success / warning / reject / crash. Hard gates:
+corpus ≥50 files, **0 crashes**, converted rate ≥60 %. Rejections are written
+one per line to `/tmp/xlscraft-corpus-report.md`, clustered by a normalized
+reason (numbers and hex folded).
+
+CTest registration:
+
+```cmake
+add_test(NAME corpus_hssf_smoke COMMAND ${Python3_EXECUTABLE}
+         ${CMAKE_SOURCE_DIR}/tests/corpus_smoke.py
+         $<TARGET_FILE:corpus_convert>)
+set_tests_properties(corpus_hssf_smoke PROPERTIES
+                     SKIP_RETURN_CODE 77
+                     TIMEOUT 900)
+```
+
+When the corpus directory is absent the script exits 77 and CTest reports the
+test as **Skipped**, not failed.
+
+## 4. First baseline
+
+Raw run:
+
+```
+$ python3 tests/corpus_smoke.py build/tests/corpus_convert
+...
+Summary: 100 files | success 67 | warning 0 | reject 33 | crash 0
+Converted: 67/100 (67.0%)
+Report: /tmp/xlscraft-corpus-report.md
+PASS: 0 crashes, converted rate above the floor
+```
+
+| Result | Count | Share |
+| --- | ---: | ---: |
+| success | 67 | 67.0% |
+| warning | 0 | 0.0% |
+| reject | 33 | 33.0% |
+| crash | 0 | 0.0% |
+| **converted (success + warning)** | **67** | **67.0%** |
+
+All 100 conversions finished in at most 0.01 s each; there were no hangs. Zero
+warnings means no file reached the shared-formula degradation path that is
+the only current `SheetEntry::warnings` producer on this corpus.
+
+### Rejection clusters (9)
+
+| Count | Cluster | Layer |
+| ---: | --- | --- |
+| 18 | unsupported formula ptg opcode | xls |
+| 3 | `STRING` without a preceding string-cache `FORMULA` | xls |
+| 3 | `COLINFO` column outside the BIFF8 grid | xls |
+| 3 | `ptgExp` payload truncated | xls |
+| 2 | no `Workbook` stream (BIFF5/7 `Book`) | cfb |
+| 1 | non-finite cached number | xlsx |
+| 1 | `FORMAT` string out of bounds | xls |
+| 1 | `HEADER` record too short | xls |
+| 1 | `FONT` name out of bounds (masked encryption) | xls |
+
+The opcode cluster is dominated by `ptgAttr` 0x19 (6), then
+`ptgName` 0x23, `ptgMemArea` 0x26, `ptgMemFunc` 0x29, `ptgAreaErr` 0x2B,
+`ptgArea3d` 0x3B, array-class binary operators 0x43 (2), class-tagged
+`ptgSheet` 0x5A, reserved 0x60 (2) and bare `ptgExp` 0x01 (2). Each is
+recorded with its lift path in `docs/KNOWN-SIMPLIFICATIONS.md`.
+
+### All 33 rejected files
+
+| File | Reason |
+| --- | --- |
+| 13224.xls | xls: FORMULA: unsupported ptg opcode 67 |
+| 14330-2.xls | xls: FORMULA: unsupported ptg opcode 25 |
+| 25695.xls | xls: STRING arrives without a preceding string-cache FORMULA |
+| 27272_1.xls | xls: COLINFO column is outside the BIFF8 grid |
+| 27349-vlookupAcrossSheets.xls | xls: FORMULA: unsupported ptg opcode 25 |
+| 27364.xls | xls: FORMULA: unsupported ptg opcode 90 |
+| 30978-deleted.xls | xls: FORMULA: unsupported ptg opcode 35 |
+| 37630.xls | xls: FORMULA: unsupported ptg opcode 96 |
+| 42016.xls | xls: FORMULA: unsupported ptg opcode 1 |
+| 43623.xls | xls: FORMULA: ptgExp truncated |
+| 44297.xls | xls: FORMULA: unsupported ptg opcode 25 |
+| 44636.xls | xls: COLINFO column is outside the BIFF8 grid |
+| 49612.xls | xls: FORMULA: unsupported ptg opcode 67 |
+| 49761.xls | xlsx: cell number is not finite |
+| 49896.xls | xls: FORMULA: unsupported ptg opcode 59 |
+| 53433.xls | xls: STRING arrives without a preceding string-cache FORMULA |
+| 59074.xls | cfb: stream not found |
+| 61045_govdocs1_626534.xls | xls: FORMAT string out of bounds |
+| 61287.xls | xls: HEADER record too short |
+| 64130.xls | cfb: stream not found |
+| AreaErrPtg.xls | xls: FORMULA: unsupported ptg opcode 43 |
+| ErrPtg.xls | xls: FORMULA: ptgExp truncated |
+| IfFormulaTest.xls | xls: FORMULA: unsupported ptg opcode 25 |
+| IntersectionPtg.xls | xls: FORMULA: unsupported ptg opcode 38 |
+| RangePtg.xls | xls: FORMULA: unsupported ptg opcode 41 |
+| SimpleWithChoose.xls | xls: FORMULA: unsupported ptg opcode 25 |
+| SimpleWithFormula.xls | xls: STRING arrives without a preceding string-cache FORMULA |
+| SingleLetterRanges.xls | xls: FORMULA: unsupported ptg opcode 25 |
+| StringFormulas.xls | xls: FORMULA: ptgExp truncated |
+| comments.xls | xls: COLINFO column is outside the BIFF8 grid |
+| ex42564-elementOrder.xls | xls: FORMULA: unsupported ptg opcode 96 |
+| ex45672.xls | xls: FORMULA: unsupported ptg opcode 1 |
+| xor-encryption-abc.xls | xls: FONT name out of bounds |
+
+No product code was changed: none of these rejected inputs crashed, hung, or
+produced a package. One unsupported formula currently rejects an otherwise
+readable workbook; that is the top candidate for the next batch (degrade to
+the cached value with a warning).
+
+## 5. CTest integration
+
+Full suite after the change:
 
 ```
 $ ctest --test-dir build --output-on-failure
 ...
-100% tests passed, 0 tests failed out of 286
+284/287 Test #284: M4IndexTest.IndexInvertedRowRangeIsError ................. Passed
+285/287 Test #285: M4GutsTest.GutsRecordIsSkipped ........................... Passed
+286/287 Test #286: M4SheetTest.OrdersPrintElementsAfterSheetData ............ Passed
+287/287 Test #287: corpus_hssf_smoke ....................................... Passed  0.30 sec
 
-Total Test time (real) =   3.64 sec
+100% tests passed, 0 tests failed out of 287
+
+Total Test time (real) =   4.62 sec
 ```
 
-New cases in this batch:
+Missing-corpus skip:
 
 ```
-M3SharedTest.RelocatesRelativeReferencesForMembers
-M3SharedTest.AbsoluteHalfIsNotShifted
-M3SharedTest.ShiftsBothAxesAcrossAColumnRange
-M3SharedTest.MissingDefinitionWarnsAndKeepsMasterPlaceholder
-M3SharedTest.DefinitionAfterMemberStillResolves
-M3SharedTest.MemberOutsideDefinitionRangeFallsBack
-M3SharedTest.SharedFmlaWithoutFormulaIsError
-M3SharedTest.SharedFmlaRgceTruncatedIsError
-M3EndToEndTest.ConvertsFormulasIntoTheIr
-M3EndToEndTest.WritesFormulaElementsAndCachedValues
-M3EndToEndTest.WritesSecondSheetSharedString
-M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook
+$ XLSCRAFT_CORPUS_DIR=/tmp/does-not-exist \
+    ctest --test-dir build -R corpus_hssf_smoke -V
+287: POI HSSF corpus not present - skipping (download to /tmp/does-not-exist)
+1/1 Test #287: corpus_hssf_smoke ................***Skipped   0.04 sec
+
+The following tests did not run:
+    287 - corpus_hssf_smoke (Skipped)
 ```
 
-The four `M3XlsxTest` cases for cached string/bool/error results were carried
-in from the previous session and committed at the start of this batch
-(`ff55688`).
+The 286 pre-existing gtest cases all pass; the new case is the only addition.
 
-### 1.2 Raw LibreOffice CSV
+## 6. Limits of this baseline
 
-`tests/m3_e2e_test.cc` builds a real CFB `.xls`, converts it through
-`CfbReader -> ParseWorkbook -> Write`, writes the `.xlsx`, then asks
-LibreOffice to CSV-render both files:
+- The 100 files are the smallest real-Excel samples, chosen to keep the gate
+  fast. They are not a size- or feature-stratified sample; large workbooks,
+  charts, pivot tables and VBA are unrepresented.
+- One unfiltered pass over the 100 smallest files regardless of provenance
+  scored 51 % because POI's directory mixes in `clusterfuzz-*` corrupted
+  workbooks and non-Excel containers. Those are deliberately outside this
+  "real-world" baseline.
+- Success is measured by the converter returning a package, not by comparing
+  cell values with LibreOffice. The M3 end-to-end test covers text parity on a
+  synthetic workbook; corpus-level CSV parity is a later gate.
 
-```
-$ XLSCRAFT_KEEP_E2E=1 ./build/tests/m3_e2e_test \
-    --gtest_filter=M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook
-[       OK ] M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook (2759 ms)
-[  PASSED  ] 1 test.
+## 7. Commits
 
-$ cat <tmp>/test.csv        # LibreOffice reading the source .xls
-1,2
-2,yes
-3,
-
-$ cat <tmp>/out.csv         # LibreOffice reading the converted .xlsx
-1,2
-2,yes
-3,
-
-$ cmp <tmp>/test.csv <tmp>/out.csv
-cmp: identical
-```
-
-### 1.3 Raw converted sheet XML
-
-```xml
-<sheetData>
-  <row r="1">
-    <c r="A1"><v>1</v></c>
-    <c r="B1"><f>(A1*2)</f><v>2</v></c>
-  </row>
-  <row r="2">
-    <c r="A2"><v>2</v></c>
-    <c r="B2" t="str"><f>IF((A1&gt;0),"yes","no")</f><v>yes</v></c>
-  </row>
-  <row r="3">
-    <c r="A3"><f>SUM(A1:A2)</f><v>3</v></c>
-  </row>
-</sheetData>
-```
-
-`(A1*2)` keeps the parentheses because `FormulaToText` wraps every binary
-operator, so the RPN tree can be flattened without relying on Excel
-precedence. `A1&gt;0` is pugixml's XML escaping of `A1>0`.
-
-### 1.4 Raw cfb/base diff
-
-```
-$ git diff 6500a61..HEAD --stat -- src/cfb src/base
-(no output)
-```
-
-### 1.5 Raw format check
-
-```
-$ clang-format --dry-run --Werror $(find src tests -name '*.cc' -o -name '*.h')
-clang-format: clean
-```
-
-There is no `format-check` CMake target in this repository (AGENTS.md names
-one, but `CMakeLists.txt` has no such target); the command above is the
-equivalent gate.
-
-## 2. SHRFMLA implementation
-
-- `SHRFMLA 0x04BC` is parsed as `ref8 + cce + rgce` (§2.4.232). The record is
-  bound to the FORMULA that immediately precedes it; that cell is the
-  definition's master and the ref8 range bounds the group.
-- A FORMULA whose rgce is a lone `ptgExp` (§2.5.198.114) is resolved by
-  matching `ptgExp` against the master cell *and* checking that the member is
-  inside the ref8 range.
-- Every relative reference half is shifted by `(member - master)`; absolute
-  halves stay fixed. Both `ptgRef` and `ptgArea` are relocated recursively
-  through operator/function operands.
-- Members may appear before their definition; unresolved members are retried
-  whenever an ARRAY/SHRFMLA record arrives and again at EOF.
-- A member that still has no definition (or falls outside the range) emits
-  the master's A1 reference as `<f>` text and appends a message to
-  `SheetEntry::warnings`. The conversion does not fail.
-- A SHRFMLA without a preceding FORMULA, an inverted ref8 range, and a
-  truncated rgce remain hard errors.
-
-## 3. Bugs found by the end-to-end gate (fixed here)
-
-1. **`RgceArea` field order was inverted** (`src/xls/formula.cc`).
-   `RgceArea` is `rowFirst, rowLast, columnFirst, columnLast`
-   ([MS-XLS] §2.5.198.105), but the parser read it as two `(row, column)`
-   halves. `SUM(A1:A2)` decoded as a huge range. The batch-1 tests encoded
-   the same mistake, so the XML round-trip passed; LibreOffice exposed it as
-   `Err:522` (circular reference). Fixed in `6da7806` / `d2a0554`.
-2. **`CellOutput::type` was uninitialized** (`src/xlsx/writer.cc`).
-   A numeric formula cache left the `const char*` indeterminate, so the
-   writer emitted garbage `t` attributes (including control characters).
-   Fixed in `941fa47`.
-3. **Synthetic `.xls` fixtures were not BIFF8-complete**: the test BOF was
-   8 bytes (real BIFF8 BOFs are 16) and the sheets had no `DIMENSIONS`
-   record. LibreOffice then dropped the first cell record of every sheet.
-   Fixtures now emit a 16-byte BOF and `DIMENSIONS` (`tests/xls_test_util.h`,
-   `tests/m3_e2e_test.cc`, `kRecDimensions`).
-
-Finding 1 and the fixture fixes landed through a concurrent review agent's
-commit `d2a0554`; its message names only the comparison-operator fix. The
-code and tests are correct, but the commit history is slightly coarser than
-the intended split.
-
-## 4. Review follow-up (M2)
-
-`/tmp/xlscraft-review.log` contains five findings from the M2 review. All are
-closed in commits already on `main`:
-
-| Finding | Commit |
+| Commit | Scope |
 | --- | --- |
-| Column width padding double-count | `05d161c`, then `d8b70d2` (emit `coldx/256` verbatim) |
-| Automatic row height dropped when `fUnsynced` clear | `11d9b93` |
-| Geometry `ixfe` accepted style XFs | `765fa1f` |
-| Merge ranges could overlap | `66104af` |
-| DefColWidth ledger overstated | `3879995` |
-
-No M2 must-fix items remained for this batch.
-
-## 5. Documentation
-
-- `docs/RECORD-COVERAGE.md`: SHRFMLA row, ptgExp relocation row, RgceArea
-  order note, end-to-end row, error-path row.
-- `docs/KNOWN-SIMPLIFICATIONS.md`: shared formulas are flattened (no
-  `t="shared"`/`si`), and a member without a definition keeps the master
-  reference plus a warning.
-- `docs/DESIGN.md` §6.3: shared/array formulas marked complete with the
-  end-to-end test named.
-
-## 6. Environment and concurrent work
-
-- The host originally shipped LibreOffice Writer/Math only; `soffice` could
-  not load even a plain CSV. To satisfy the required CSV gate I installed
-  `libreoffice-calc` (4:24.2.7, from the configured Ubuntu mirror). The
-  test probes Calc capability and skips cleanly on hosts without it.
-- A parallel M4 batch A agent shared this working tree for part of the
-  session (commits `703d2eb`…`27e3fa2`). My changes were staged with
-  index-only patches so its files were never overwritten.
-- M4 batch B (`edd0044` and earlier) was merged from `b/main` at the end.
-  The merge conflicts (`workbook.h`, `writer.cc`, `record_codes.h`,
-  `tests/CMakeLists.txt`, both ledgers) were resolved as additive unions:
-  `Workbook` keeps both the globals fields and `CalcSettings`, `WorkbookXml`
-  takes the workbook, sheets and calc arguments, and the dispatchers keep
-  both record families. The final tree is the union of M3 + M4A + M4B and
-  all 286 tests pass.
-
-## 7. Known limitations (documented)
-
-- Shared formulas are written as independent concrete formulas; the group
-  identity (`t="shared"`, `si`) is not emitted.
-- Cross-sheet shared definitions are not resolved; `ptgExp` is sheet-local.
-  Such members degrade to the master reference plus a warning.
-- `ptgRef3d`, complete `ptgArray` constants, and `ptgName` are still out of
-  scope; they continue to fail the expression with a visible placeholder
-  rather than failing the workbook.
-- `STRING` does not chain across `Continue` records.
-
-
-## 安全事件插叙（主控，11-04 09:05 后）
-
-- 腾讯云主机安全告警：/tmp/poi-sparse/.../rde.imf.ru_*.xlsb.xls 恶意文件（POI 收集的真实世界病毒样本）
-- 处置：该文件未进入 xlscraft-corpus（md5 不匹配已拷贝清单）；已删除 /tmp/poi-sparse 整个 clone
-- 语料目录防御性清理：剔除 18 个非 CFB/伪装文件（含 15 个 .xlsb 伪装 .xls 的文件），剩 82 个纯 CFB
-- 影响评估：冒烟测试对象文件均未被该样本污染；文件只被 file/ls 查看，未被执行
-- 后续：冒烟脚本应跳过 file 验证失败的文件（已在 corpus_smoke.py 逻辑中）
+| `bae99bc` | baseline (286 tests) |
+| `cf1688e` | external main-control commit: initial corpus smoke file |
+| `e51fcb2` | test-only converter driver, magic-based corpus validation, CTest gate |
+| `2dee85d` | rejection cluster ledger in KNOWN-SIMPLIFICATIONS |
+| report commit | this REPORT.md rewrite (no push) |
