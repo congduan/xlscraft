@@ -569,5 +569,121 @@ TEST(M2LayoutTest, ConvertsLayoutWorkbookEndToEnd) {
       << sheet;
 }
 
+TEST(M2LayoutTest, WritesColumnStyleWhenXfPresent) {
+  // ColInfo.ixfe non-zero ([MS-XLS] §2.4.53) maps to ECMA-376 §18.3.1.13
+  // <col style> + customFormat="1": the style applies to cells in the column
+  // that carry no explicit format.
+  model::Workbook workbook = OneCellWorkbook();
+  workbook.styles.xfs.resize(4);  // cell XFs at indices 0..3
+  model::ColumnInfo column;
+  column.first = 0;
+  column.last = 1;
+  column.width_256 = 2560;
+  column.xf_index = 3;
+  column.user_set = true;
+  workbook.sheets[0].columns.push_back(column);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_NE(sheet.find("<col min=\"1\" max=\"2\" width=\"10.00000000\" "
+                       "style=\"3\" customFormat=\"1\" customWidth=\"1\"/>"),
+            std::string::npos)
+      << sheet;
+}
+
+TEST(M2LayoutTest, OmitsColumnStyleWhenXfIsZero) {
+  model::Workbook workbook = OneCellWorkbook();
+  workbook.styles.xfs.resize(2);
+  model::ColumnInfo column;
+  column.first = 0;
+  column.last = 0;
+  column.width_256 = 2560;
+  column.xf_index = 0;
+  column.user_set = true;
+  workbook.sheets[0].columns.push_back(column);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_EQ(sheet.find("customFormat"), std::string::npos) << sheet;
+  EXPECT_EQ(sheet.find("style="), std::string::npos) << sheet;
+}
+
+TEST(M2LayoutTest, OmitsColumnStyleWithoutXfs) {
+  // Regression guard: a workbook without styles keeps its zero-style shape.
+  model::Workbook workbook = OneCellWorkbook();
+  model::ColumnInfo column;
+  column.first = 0;
+  column.last = 0;
+  column.width_256 = 2560;
+  column.xf_index = 3;  // stale index, ignored: no styles part exists
+  column.user_set = true;
+  workbook.sheets[0].columns.push_back(column);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_EQ(sheet.find("customFormat"), std::string::npos) << sheet;
+  EXPECT_EQ(sheet.find("style="), std::string::npos) << sheet;
+}
+
+TEST(M2LayoutTest, WritesRowStyleWhenFormatted) {
+  // Row.ixfe_val is meaningful only when fGhostDirty is set ([MS-XLS]
+  // §2.4.221); formatted rows map to ECMA-376 §18.3.1.61 <row s> +
+  // customFormat="1".
+  model::Workbook workbook = OneCellWorkbook();
+  workbook.styles.xfs.resize(3);  // cell XFs at indices 0..2
+  model::RowInfo row = RowHeight(0, 330);
+  row.custom_height = true;
+  row.xf_index = 2;
+  row.formatted = true;
+  workbook.sheets[0].rows.push_back(row);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_NE(sheet.find("<row r=\"1\" s=\"2\" customFormat=\"1\" "
+                       "ht=\"16.5\" customHeight=\"1\">"),
+            std::string::npos)
+      << sheet;
+}
+
+TEST(M2LayoutTest, OmitsRowStyleWhenNotFormatted) {
+  // A stale ixfe_val without fGhostDirty must not produce a row style.
+  model::Workbook workbook = OneCellWorkbook();
+  workbook.styles.xfs.resize(2);
+  model::RowInfo row = RowHeight(0, 330);
+  row.custom_height = true;
+  row.xf_index = 1;
+  row.formatted = false;
+  workbook.sheets[0].rows.push_back(row);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_EQ(sheet.find("customFormat"), std::string::npos) << sheet;
+  EXPECT_EQ(sheet.find("s=\"1\""), std::string::npos) << sheet;
+}
+
+TEST(M2LayoutTest, FormattedRowWithoutCellsStillEmitsRow) {
+  model::Workbook workbook = OneCellWorkbook();
+  workbook.sheets[0].cells.clear();
+  workbook.styles.xfs.resize(2);
+  model::RowInfo row = RowHeight(2, 255);
+  row.xf_index = 1;
+  row.formatted = true;
+  workbook.sheets[0].rows.push_back(row);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_NE(sheet.find("<row r=\"3\" s=\"1\" customFormat=\"1\" "
+                       "ht=\"12.75\"/></sheetData>"),
+            std::string::npos)
+      << sheet;
+}
+
+TEST(M2LayoutTest, OmitsRowStyleWithoutXfs) {
+  model::Workbook workbook = OneCellWorkbook();
+  model::RowInfo row = RowHeight(0, 330);
+  row.custom_height = true;
+  row.xf_index = 2;
+  row.formatted = true;
+  workbook.sheets[0].rows.push_back(row);
+
+  const std::string sheet = SheetXml(workbook);
+  EXPECT_EQ(sheet.find("customFormat"), std::string::npos) << sheet;
+  EXPECT_EQ(sheet.find("s=\"2\""), std::string::npos) << sheet;
+}
+
 }  // namespace
 }  // namespace xlscraft::xls
