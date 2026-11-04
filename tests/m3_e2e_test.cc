@@ -113,10 +113,9 @@ Bytes StringRecord(std::string_view text) {
 // =SUM(A1:A2): ptgAreaV over rows 0..1 then ptgFuncVar(1, SUM). RgceArea
 // stores both rows first, then both columns ([MS-XLS] §2.5.198.105).
 Bytes SumFormula() {
-  return Bytes{
-      kPtgAreaV, 0x00, 0x00, 0x01, 0x00,  // rowFirst=0, rowLast=1
-      0x00,      0xC0, 0x00, 0xC0,        // columnFirst=0, columnLast=0
-      kPtgFuncVar, 0x01, 0x04, 0x00};     // SUM(area)
+  return Bytes{kPtgAreaV,   0x00, 0x00, 0x01, 0x00,  // rowFirst=0, rowLast=1
+               0x00,        0xC0, 0x00, 0xC0,   // columnFirst=0, columnLast=0
+               kPtgFuncVar, 0x01, 0x04, 0x00};  // SUM(area)
 }
 
 // =A1*2.
@@ -139,7 +138,7 @@ Bytes IfFormula() {
   rgce.insert(rgce.end(), yes.begin(), yes.end());
   rgce.insert(rgce.end(), no.begin(), no.end());
   rgce.push_back(kPtgFuncVar);
-  rgce.push_back(0x03);  // cparams
+  rgce.push_back(0x03);       // cparams
   xls::test::Put16(rgce, 1);  // iftab IF
   return rgce;
 }
@@ -148,10 +147,10 @@ Bytes IfFormula() {
 // BIFF8. Real producers emit it right after the sheet BOF.
 Bytes DimensionsRecord(uint32_t rows, uint16_t cols) {
   Bytes payload;
-  xls::test::Put32(payload, 0);      // rwMic
-  xls::test::Put32(payload, rows);   // rwMac
-  xls::test::Put16(payload, 0);      // colMic
-  xls::test::Put16(payload, cols);   // colMac
+  xls::test::Put32(payload, 0);     // rwMic
+  xls::test::Put32(payload, rows);  // rwMac
+  xls::test::Put16(payload, 0);     // colMic
+  xls::test::Put16(payload, cols);  // colMac
   return payload;
 }
 
@@ -179,14 +178,12 @@ std::expected<BuiltWorkbook, std::string> BuildAndConvert() {
   Bytes sheet2;
   xls::test::Rec(sheet2, xls::kRecBof, xls::test::SheetBof());
   xls::test::Rec(sheet2, xls::kRecDimensions, DimensionsRecord(1, 1));
-  xls::test::Rec(sheet2, xls::kRecLabelSst,
-                 xls::test::LabelSst(0, 0, 0, 0));
+  xls::test::Rec(sheet2, xls::kRecLabelSst, xls::test::LabelSst(0, 0, 0, 0));
   xls::test::Rec(sheet2, xls::kRecEof, Bytes{});
 
-  const Bytes stream =
-      xls::test::BuildWorkbook({{"Sheet1", 0x0000, sheet1},
-                                {"Data", 0x0000, sheet2}},
-                               xls::test::Sst({"hello"}), Bytes{});
+  const Bytes stream = xls::test::BuildWorkbook(
+      {{"Sheet1", 0x0000, sheet1}, {"Data", 0x0000, sheet2}},
+      xls::test::Sst({"hello"}), Bytes{});
   cfb::test::CfbBuilder builder;
   builder.AddStream("Workbook", stream);
   BuiltWorkbook built;
@@ -219,8 +216,8 @@ TEST(M3EndToEndTest, ConvertsFormulasIntoTheIr) {
   ASSERT_EQ(built->workbook.sheets.size(), 2u);
   const model::SheetEntry& sheet = built->workbook.sheets[0];
 
-  const auto find = [&sheet](uint16_t row, uint16_t col)
-      -> const model::FormulaText* {
+  const auto find = [&sheet](uint16_t row,
+                             uint16_t col) -> const model::FormulaText* {
     for (const model::Cell& cell : sheet.cells) {
       if (cell.row == row && cell.col == col) {
         return std::get_if<model::FormulaText>(&cell.value);
@@ -271,12 +268,12 @@ TEST(M3EndToEndTest, WritesSecondSheetSharedString) {
   ASSERT_TRUE(built.has_value()) << built.error();
   const std::string sheet2 = Part(built->package, "xl/worksheets/sheet2.xml");
   ASSERT_FALSE(sheet2.empty());
-  EXPECT_NE(sheet2.find("<c r=\"A1\" t=\"s\"><v>0</v></c>"),
-            std::string::npos)
+  EXPECT_NE(sheet2.find("<c r=\"A1\" t=\"s\"><v>0</v></c>"), std::string::npos)
       << sheet2;
   const std::string workbook = Part(built->package, "xl/workbook.xml");
-  EXPECT_NE(workbook.find("<sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/>"),
-            std::string::npos)
+  EXPECT_NE(
+      workbook.find("<sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/>"),
+      std::string::npos)
       << workbook;
   EXPECT_NE(workbook.find("<sheet name=\"Data\" sheetId=\"2\" r:id=\"rId2\"/>"),
             std::string::npos)
@@ -303,12 +300,12 @@ TEST(M3EndToEndTest, LibreOfficeCsvMatchesTheSourceWorkbook) {
 #if defined(_WIN32)
   GTEST_SKIP() << "LibreOffice CSV gate is exercised on POSIX hosts";
 #else
-  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto stamp =
+      std::chrono::steady_clock::now().time_since_epoch().count();
   std::random_device random;
-  const std::filesystem::path dir =
-      std::filesystem::temp_directory_path() /
-      ("xlscraft_e2e_" + std::to_string(stamp) + "_" +
-       std::to_string(random()));
+  const std::filesystem::path dir = std::filesystem::temp_directory_path() /
+                                    ("xlscraft_e2e_" + std::to_string(stamp) +
+                                     "_" + std::to_string(random()));
   std::error_code error;
   ASSERT_TRUE(std::filesystem::create_directories(dir, error))
       << error.message();
@@ -363,8 +360,10 @@ TEST(M3EndToEndTest, LibreOfficeCsvMatchesTheSourceWorkbook) {
   // A1=1, B1=A1*2, A2=2, B2=IF(A1>0,"yes","no"), A3=SUM(A1:A2).
   EXPECT_EQ(source_csv, "1,2\n2,yes\n3,\n");
   EXPECT_EQ(csv, source_csv);
-  if (::testing::Test::HasFailure()) {
-    return;  // keep the artifacts for diagnosis
+  // Keep the artifacts when requested so the report can quote the CSVs.
+  if (::testing::Test::HasFailure() ||
+      std::getenv("XLSCRAFT_KEEP_E2E") != nullptr) {
+    return;
   }
   cleanup();
 #endif

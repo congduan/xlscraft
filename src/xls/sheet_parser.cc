@@ -385,12 +385,12 @@ bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
         exp->cell.col != definition.master_col) {
       continue;
     }
-    auto relocated = RelocateFormula(
-        definition.expression,
-        static_cast<int32_t>(member->row) -
-            static_cast<int32_t>(definition.master_row),
-        static_cast<int32_t>(member->col) -
-            static_cast<int32_t>(definition.master_col));
+    auto relocated =
+        RelocateFormula(definition.expression,
+                        static_cast<int32_t>(member->row) -
+                            static_cast<int32_t>(definition.master_row),
+                        static_cast<int32_t>(member->col) -
+                            static_cast<int32_t>(definition.master_col));
     if (!relocated) {
       return false;
     }
@@ -454,7 +454,8 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
       return std::nullopt;
     }
     if (ResolveMemberExpression(&*formula, state, arrays)) {
-      return std::optional<model::Cell>{MaterializeFormula(std::move(*formula))};
+      return std::optional<model::Cell>{
+          MaterializeFormula(std::move(*formula))};
     }
     state.unresolved.push_back(std::move(*formula));
     return std::nullopt;
@@ -496,7 +497,8 @@ std::expected<model::Cell, Error> CompleteStringFormula(
   formula.string_value =
       high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
   if (std::holds_alternative<FormulaExp>(formula.expression.token)) {
-    warnings.push_back("shared formula at " + CellName(formula.row, formula.col) +
+    warnings.push_back("shared formula at " +
+                       CellName(formula.row, formula.col) +
                        " has no definition; wrote its master reference as the "
                        "formula text");
   }
@@ -518,8 +520,7 @@ std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
     return std::unexpected(Error{"ARRAY range is inverted"});
   }
   if (array.col_first > kMaxCol || array.col_last > kMaxCol) {
-    return std::unexpected(
-        Error{"ARRAY column is outside the BIFF8 grid"});
+    return std::unexpected(Error{"ARRAY column is outside the BIFF8 grid"});
   }
   const uint16_t cce = base::U16(rec.data, kArrayCceOffset);
   if (rec.data.size() - kArrayRgceOffset < cce) {
@@ -539,7 +540,8 @@ std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
 // parked before this record resolve here.
 std::expected<void, Error> AppendSharedFmla(
     const Record& rec, FormulaState& state,
-    const std::vector<ArrayDefinition>& arrays, std::vector<model::Cell>& cells) {
+    const std::vector<ArrayDefinition>& arrays,
+    std::vector<model::Cell>& cells) {
   if (!state.has_last_formula) {
     return std::unexpected(
         Error{"SHRFMLA arrives without a preceding FORMULA record"});
@@ -557,8 +559,7 @@ std::expected<void, Error> AppendSharedFmla(
     return std::unexpected(Error{"SHRFMLA range is inverted"});
   }
   if (definition.col_first > kMaxCol || definition.col_last > kMaxCol) {
-    return std::unexpected(
-        Error{"SHRFMLA column is outside the BIFF8 grid"});
+    return std::unexpected(Error{"SHRFMLA column is outside the BIFF8 grid"});
   }
   const uint16_t cce = base::U16(rec.data, kSharedFmlaCceOffset);
   if (rec.data.size() - kSharedFmlaRgceOffset < cce) {
@@ -576,7 +577,6 @@ std::expected<void, Error> AppendSharedFmla(
   ResolvePendingMembers(state, arrays, cells);
   return {};
 }
-
 
 // RkNumber ([MS-XLS] §2.5.217): bit 0 divides the decoded value by 100;
 // bit 1 selects a signed 30-bit integer, otherwise the 30 bits are the most
@@ -916,8 +916,7 @@ std::expected<void, Error> AppendCells(
       return {};
     }
     case kRecSharedFmla: {
-      auto appended =
-          AppendSharedFmla(rec, formula_state, arrays, cells);
+      auto appended = AppendSharedFmla(rec, formula_state, arrays, cells);
       if (!appended) {
         return std::unexpected(std::move(appended.error()));
       }

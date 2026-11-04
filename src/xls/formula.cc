@@ -555,8 +555,8 @@ std::expected<FormulaNode, FormulaError> RelocateFormula(
                      const char* what) -> std::expected<void, FormulaError> {
       const int32_t moved = static_cast<int32_t>(*value) + delta;
       if (moved < 0 || static_cast<uint32_t>(moved) > limit) {
-        return std::unexpected(FormulaError{
-            std::string("shared formula ") + what + " is outside the grid"});
+        return std::unexpected(FormulaError{std::string("shared formula ") +
+                                            what + " is outside the grid"});
       }
       *value = static_cast<uint16_t>(moved);
       return {};
@@ -575,12 +575,10 @@ std::expected<FormulaNode, FormulaError> RelocateFormula(
     }
   } else if (auto* area = std::get_if<FormulaArea>(&out.token)) {
     auto shift_part = [&](RefPart* part) -> std::expected<void, FormulaError> {
-      const int32_t row = static_cast<int32_t>(part->row_relative
-                                                   ? part->row + row_delta
-                                                   : part->row);
-      const int32_t col = static_cast<int32_t>(part->col_relative
-                                                   ? part->col + col_delta
-                                                   : part->col);
+      const int32_t row = static_cast<int32_t>(
+          part->row_relative ? part->row + row_delta : part->row);
+      const int32_t col = static_cast<int32_t>(
+          part->col_relative ? part->col + col_delta : part->col);
       if (row < 0 || row > 0xFFFF) {
         return std::unexpected(
             FormulaError{"shared formula row is outside the grid"});

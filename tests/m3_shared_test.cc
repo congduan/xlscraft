@@ -167,8 +167,7 @@ TEST(M3SharedTest, AbsoluteHalfIsNotShifted) {
   auto sheet = ParseOneSheet(body);
   ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
   ASSERT_EQ(sheet->cells.size(), 2u);
-  const auto* member =
-      std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
   ASSERT_NE(member, nullptr);
   EXPECT_EQ(member->text, "($A$1+1)");
 }
@@ -189,8 +188,7 @@ TEST(M3SharedTest, ShiftsBothAxesAcrossAColumnRange) {
   auto sheet = ParseOneSheet(body);
   ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
   ASSERT_EQ(sheet->cells.size(), 2u);
-  const auto* member =
-      std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
   ASSERT_NE(member, nullptr);
   EXPECT_EQ(member->text, "B3");
 }
@@ -205,8 +203,7 @@ TEST(M3SharedTest, MissingDefinitionWarnsAndKeepsMasterPlaceholder) {
   auto sheet = ParseOneSheet(body);
   ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
   ASSERT_EQ(sheet->cells.size(), 1u);
-  const auto* formula =
-      std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  const auto* formula = std::get_if<model::FormulaText>(&sheet->cells[0].value);
   ASSERT_NE(formula, nullptr);
   EXPECT_EQ(formula->text, "F6");
   EXPECT_EQ(formula->result_kind, model::FormulaText::ResultKind::kNumber);
@@ -232,8 +229,7 @@ TEST(M3SharedTest, DefinitionAfterMemberStillResolves) {
   ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
   ASSERT_EQ(sheet->cells.size(), 2u);
   // The unresolved member was flushed after the definition arrived.
-  const auto* member =
-      std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
   ASSERT_NE(member, nullptr);
   EXPECT_EQ(member->text, "A2");
 }
@@ -241,8 +237,7 @@ TEST(M3SharedTest, DefinitionAfterMemberStillResolves) {
 TEST(M3SharedTest, SharedFmlaWithoutFormulaIsError) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
-  test::Rec(body, kRecSharedFmla,
-            SharedFmlaRecord(0, 1, 0, 0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, IntToken(1)));
   test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ParseOneSheet(body);
