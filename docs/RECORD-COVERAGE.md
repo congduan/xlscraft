@@ -113,7 +113,7 @@ Every implemented record has a `kRecXxx` constant in
 | Array — ref8 + grbitNotUsed + cce + rgce | 0x0221 | §2.4.19 | ✅ | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError`; inverted range rejected |
 | Array members via ptgExp → ARRAY range match | — | §2.5.198.114, §2.4.19 | ✅ | `M3SheetFormulaTest.ArrayProvidesExpressionForPtgExpMember`, `ArrayMasterFormulaCellUsesArrayExpression` |
 | SharedFmla — ref8 range + cce + rgce | 0x04BC | §2.4.232 | ✅ | `M3SharedTest.RelocatesRelativeReferencesForMembers`, `AbsoluteHalfIsNotShifted`, `ShiftsBothAxesAcrossAColumnRange`; inverted ranges and truncated rgce rejected (`SharedFmlaRgceTruncatedIsError`, `SharedFmlaWithoutFormulaIsError`) |
-| ptgExp — member resolves against its SHRFMLA master | — | §2.5.198.114 | ✅ | Each relative reference half shifts by the member's offset from the master; absolute halves stay put. A missing definition keeps the master A1 reference as text and records a warning (`MissingDefinitionWarnsAndKeepsMasterPlaceholder`, `DefinitionAfterMemberStillResolves`) |
+| ptgExp — member resolves against its SHRFMLA master | — | §2.5.198.114 | ✅ | Each relative reference half shifts by the member's offset from the master; absolute halves stay put. A missing definition keeps the master A1 reference as text and records a warning (`MissingDefinitionWarnsAndKeepsMasterPlaceholder`, `MemberOutsideDefinitionRangeFallsBack`, `DefinitionAfterMemberStillResolves`) |
 
 ## Workbook globals (M4 batch A)
 
