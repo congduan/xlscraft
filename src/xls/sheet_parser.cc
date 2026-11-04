@@ -260,8 +260,23 @@ std::expected<model::Cell, Error> ParseNumber(const Record& rec) {
   return cell;
 }
 
+// A1-style cell name for warning text (zero-based inputs).
+std::string CellName(uint16_t row, uint16_t col) {
+  std::string name;
+  uint32_t value = col;
+  for (;;) {
+    name.insert(name.begin(), static_cast<char>('A' + value % 26));
+    if (value < 26) {
+      break;
+    }
+    value = value / 26 - 1;
+  }
+  return name + std::to_string(row + 1);
+}
+
 // FormulaText's cached-result kind from a FormulaCell ([MS-XLS] §2.5.267).
-model::FormulaText ToFormulaText(FormulaCell formula) {
+model::FormulaText ToFormulaText(FormulaCell formula,
+                                 std::vector<std::string>* warnings) {
   model::FormulaText out;
   out.result_kind =
       static_cast<model::FormulaText::ResultKind>(formula.result_kind);
@@ -271,9 +286,13 @@ model::FormulaText ToFormulaText(FormulaCell formula) {
   out.error_code = formula.error_code;
   if (auto text = FormulaToText(formula.expression)) {
     out.text = std::move(*text);
+  } else if (warnings != nullptr) {
+    // Degrade to the cached value and keep the cell: one unsupported RPN
+    // token must not discard an otherwise readable workbook.
+    warnings->push_back("formula at " + CellName(formula.row, formula.col) +
+                        " could not be rendered (" + text.error().message +
+                        "); kept its cached value");
   }
-  // A render failure leaves text empty on purpose: the cached value still
-  // reaches the sheet and the case is logged in KNOWN-SIMPLIFICATIONS.
   return out;
 }
 
@@ -348,26 +367,13 @@ bool ArrayCovers(const ArrayDefinition& array, uint16_t row, uint16_t col) {
          col >= array.col_first && col <= array.col_last;
 }
 
-// A1-style cell name for warning text (zero-based inputs).
-std::string CellName(uint16_t row, uint16_t col) {
-  std::string name;
-  uint32_t value = col;
-  for (;;) {
-    name.insert(name.begin(), static_cast<char>('A' + value % 26));
-    if (value < 26) {
-      break;
-    }
-    value = value / 26 - 1;
-  }
-  return name + std::to_string(row + 1);
-}
-
-model::Cell MaterializeFormula(FormulaCell formula) {
+model::Cell MaterializeFormula(FormulaCell formula,
+                               std::vector<std::string>* warnings) {
   model::Cell cell;
   cell.row = formula.row;
   cell.col = formula.col;
   cell.xf_index = formula.xf_index;
-  cell.value = ToFormulaText(std::move(formula));
+  cell.value = ToFormulaText(std::move(formula), warnings);
   return cell;
 }
 
@@ -420,14 +426,15 @@ bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
 // appending the ones that now resolve in submission order.
 void ResolvePendingMembers(FormulaState& state,
                            const std::vector<ArrayDefinition>& arrays,
-                           std::vector<model::Cell>& cells) {
+                           std::vector<model::Cell>& cells,
+                           std::vector<std::string>& warnings) {
   auto member = state.unresolved.begin();
   while (member != state.unresolved.end()) {
     if (!ResolveMemberExpression(&*member, state, arrays)) {
       ++member;
       continue;
     }
-    cells.push_back(MaterializeFormula(std::move(*member)));
+    cells.push_back(MaterializeFormula(std::move(*member), &warnings));
     member = state.unresolved.erase(member);
   }
 }
@@ -436,7 +443,8 @@ void ResolvePendingMembers(FormulaState& state,
 // a STRING record or a definition for its ptgExp).
 std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
     const Record& rec, FormulaState& state,
-    const std::vector<ArrayDefinition>& arrays) {
+    const std::vector<ArrayDefinition>& arrays,
+    std::vector<std::string>& warnings) {
   auto cell = ReadCellHeader(rec.data, kFormulaHeaderSize, "FORMULA");
   if (!cell) {
     return std::unexpected(std::move(cell.error()));
@@ -464,7 +472,7 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
     }
     if (ResolveMemberExpression(&*formula, state, arrays)) {
       return std::optional<model::Cell>{
-          MaterializeFormula(std::move(*formula))};
+          MaterializeFormula(std::move(*formula), &warnings)};
     }
     state.unresolved.push_back(std::move(*formula));
     return std::nullopt;
@@ -476,7 +484,8 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
     state.has_string_pending = true;
     return std::nullopt;
   }
-  return std::optional<model::Cell>{MaterializeFormula(std::move(*formula))};
+  return std::optional<model::Cell>{
+      MaterializeFormula(std::move(*formula), &warnings)};
 }
 
 // Completes a parked string-cache FORMULA with the cached text from its
@@ -511,12 +520,15 @@ std::expected<model::Cell, Error> CompleteStringFormula(
                        " has no definition; wrote its master reference as the "
                        "formula text");
   }
-  return MaterializeFormula(std::move(formula));
+  return MaterializeFormula(std::move(formula), &warnings);
 }
 
 // Parses one ARRAY record ([MS-XLS] §2.4.19) into the substream's array
-// table: ref8 (8) + grbitNotUsed (2) + cce (2) + rgce (cce).
-std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
+// table: ref8 (8) + grbitNotUsed (2) + cce (2) + rgce (cce). An expression
+// using an unsupported RPN token yields nullopt: the definition is ignored
+// with a warning instead of rejecting the workbook.
+std::expected<std::optional<ArrayDefinition>, Error> ParseArray(
+    const Record& rec) {
   if (rec.data.size() < kArrayHeaderSize) {
     return std::unexpected(Error{"ARRAY record too short"});
   }
@@ -537,10 +549,10 @@ std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
   }
   auto expression = ParseRpnTokens(rec.data.subspan(kArrayRgceOffset, cce));
   if (!expression) {
-    return std::unexpected(Error{"ARRAY: " + expression.error().message});
+    return std::optional<ArrayDefinition>{};
   }
   array.expression = std::move(*expression);
-  return array;
+  return std::optional<ArrayDefinition>{std::move(array)};
 }
 
 // Registers a SHRFMLA ([MS-XLS] §2.4.232) definition. The record MUST follow
@@ -549,8 +561,8 @@ std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
 // parked before this record resolve here.
 std::expected<void, Error> AppendSharedFmla(
     const Record& rec, FormulaState& state,
-    const std::vector<ArrayDefinition>& arrays,
-    std::vector<model::Cell>& cells) {
+    const std::vector<ArrayDefinition>& arrays, std::vector<model::Cell>& cells,
+    std::vector<std::string>& warnings) {
   if (!state.has_last_formula) {
     return std::unexpected(
         Error{"SHRFMLA arrives without a preceding FORMULA record"});
@@ -577,13 +589,18 @@ std::expected<void, Error> AppendSharedFmla(
   auto expression =
       ParseRpnTokens(rec.data.subspan(kSharedFmlaRgceOffset, cce));
   if (!expression) {
-    return std::unexpected(Error{"SHRFMLA: " + expression.error().message});
+    warnings.push_back(
+        "SHRFMLA at " +
+        CellName(state.last_formula.row, state.last_formula.col) +
+        " could not be rendered (" + expression.error().message +
+        "); ignored the shared definition");
+    return {};
   }
   definition.master_row = state.last_formula.row;
   definition.master_col = state.last_formula.col;
   definition.expression = std::move(*expression);
   state.shared.push_back(std::move(definition));
-  ResolvePendingMembers(state, arrays, cells);
+  ResolvePendingMembers(state, arrays, cells, warnings);
   return {};
 }
 
@@ -1191,7 +1208,7 @@ std::expected<void, Error> AppendCells(
       return {};
     }
     case kRecFormula: {
-      auto cell = ParseFormulaCell(rec, formula_state, arrays);
+      auto cell = ParseFormulaCell(rec, formula_state, arrays, warnings);
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }
@@ -1211,7 +1228,8 @@ std::expected<void, Error> AppendCells(
       return {};
     }
     case kRecSharedFmla: {
-      auto appended = AppendSharedFmla(rec, formula_state, arrays, cells);
+      auto appended =
+          AppendSharedFmla(rec, formula_state, arrays, cells, warnings);
       if (!appended) {
         return std::unexpected(std::move(appended.error()));
       }
@@ -1236,10 +1254,16 @@ std::expected<void, Error> AppendSheetRecord(
       if (!array) {
         return std::unexpected(std::move(array.error()));
       }
+      if (!array->has_value()) {
+        sheet.warnings.push_back(
+            "ARRAY definition could not be rendered; ignored the array "
+            "formula");
+        return {};
+      }
       // Parked members may be covered by this ARRAY; register it before the
       // retry so the new definition participates.
-      arrays.push_back(std::move(*array));
-      ResolvePendingMembers(formula_state, arrays, sheet.cells);
+      arrays.push_back(std::move(**array));
+      ResolvePendingMembers(formula_state, arrays, sheet.cells, sheet.warnings);
       return {};
     }
     case kRecColInfo: {
@@ -1471,7 +1495,7 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
   // Members whose definition never arrived (missing SHRFMLA, or a ptgExp
   // that points outside this sheet) still produce a cell: the ptgExp target
   // is written as the formula text and a warning records the degradation.
-  ResolvePendingMembers(formula_state, arrays, sheet.cells);
+  ResolvePendingMembers(formula_state, arrays, sheet.cells, sheet.warnings);
   for (FormulaCell& member : formula_state.unresolved) {
     const auto* exp = std::get_if<FormulaExp>(&member.expression.token);
     std::string master;
@@ -1482,7 +1506,8 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
         "shared formula at " + CellName(member.row, member.col) +
         " could not be resolved from a definition; wrote master reference '" +
         master + "' as the formula text");
-    sheet.cells.push_back(MaterializeFormula(std::move(member)));
+    sheet.cells.push_back(
+        MaterializeFormula(std::move(member), &sheet.warnings));
   }
   return sheet;
 }

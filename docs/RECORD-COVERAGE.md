@@ -126,7 +126,7 @@ Every implemented record has a `kRecXxx` constant in
 
 | Record / feature | Id | Spec | Status | Test / notes |
 | --- | --- | --- | --- | --- |
-| Formula — row/col/ixfe/num (8) / grbit cache bits / chn / cce / rgce | 0x0006 | §2.4.127 | ✅ | `M3FormulaTest.ParsesFormulaRecordHeader`, `TruncatedFormulaIsError`, `CceBeyondRecordIsError` |
+| Formula — row/col/ixfe/num (8) / grbit cache bits / chn / cce / rgce | 0x0006 | §2.4.127 | ✅ | `M3FormulaTest.ParsesFormulaRecordHeader`, `TruncatedFormulaIsError`, `CceBeyondRecordDegradesToCachedValue` |
 | RPN ptgInt / ptgNum | — | §2.5.198.103, §2.5.198.104 | ✅ | `M3RpnTest.ParsesIntegerLiteral`, `ParsesFloatLiteral` |
 | RPN ptgStr — compressed + UTF-16 (`fHighByte`) | — | §2.5.198.113 | ✅ | `M3RpnTest.ParsesStringLiteral`, `ParsesUtf16StringLiteral` |
 | RPN ptgBool / ptgErr / ptgMiss | — | §2.5.198.109–.111 | ✅ | `M3RpnTest.ParsesBooleanAndErrorLiterals` |
@@ -134,7 +134,8 @@ Every implemented record has a `kRecXxx` constant in
 | RPN binary operators (ptgAdd + ptg class bits 0x20/0x40/0x60) | — | §2.5.198.25 | ✅ | `M3RpnTest.ParsesAddition` |
 | RPN unary minus / parentheses | — | §2.5.198.28/.29, §2.5.198.30/.31 | ✅ | `M3RpnTest.UnaryMinusReducesOneOperand` |
 | RPN ptgFunc(Var) + function name table | — | §2.5.198.130–.133 | ✅ | `M3RpnTest.ParsesSumFunction`; unknown iftab → `FN<index>` placeholder (`UnknownFunctionGetsPlaceholderName`), see KNOWN-SIMPLIFICATIONS |
-| RPN truncation / leftover tokens / unknown opcode | — | §2.5.198.114 | ✅ | `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError` |
+| RPN truncation / leftover tokens / unknown opcode | — | §2.5.198.114 | ✅ | Direct RPN parsing stays strict: `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError`. A FORMULA record degrades to its cached value instead (`M3FormulaTest.CceBeyondRecordDegradesToCachedValue`, `UnsupportedTokenDegradesToCachedValue`, `M3SheetFormulaTest.UnsupportedFormulaKeepsCellAndWarns`) |
+| RPN ptgAttr / ptgRefErr / ptgAreaErr / bare ptgExp | — | §2.5.198.25, §2.5.198.32–.40, §2.5.198.114 | ✅ | `M3RpnTest.PtgAttrIsSkipped`, `PtgAttrChooseSkipsJumpTable`, `PtgRefErrRendersRefLiteral`, `BarePtgExpIsAccepted`, `M3SheetFormulaTest.BarePtgExpWithoutDefinitionWarnsAndKeepsCell` |
 | Formula text rendering (infix, refs, quoting) | — | ECMA-376 §18.3.1.40 | ✅ | `M3FormulaTest.FormulaToTextRendersInfix`, `FormulaToTextRendersRefAndFunction`, `FormulaToTextEscapesQuotes` |
 | `<f>` element written verbatim (no `t` attribute guessing) | — | ECMA-376 §18.3.1.4 | ✅ | `tests/m3_rpn_test.cc` sheet tests; `<f>` emitted for every formula cell |
 | Formula end-to-end (CFB → IR → sheet XML) | — | ECMA-376 §18.3.1.40 | ✅ | `M3EndToEndTest.ConvertsFormulasIntoTheIr`, `WritesFormulaElementsAndCachedValues`, `WritesSecondSheetSharedString` |
@@ -248,7 +249,7 @@ part.
 | Inverted merge range in the IR (writer) | `M2MergedTest.RejectsInvertedMergeRangeInTheIr` |
 | All 65536 record ids dispatched (worksheet switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInASheet` |
 | All 65536 record ids dispatched (globals switch) | `M2RobustnessTest.EveryRecordIdIsDispatchedInTheGlobals` |
-| Formula record too short / cce past the record / bad RPN | `M3FormulaTest.TruncatedFormulaIsError`, `CceBeyondRecordIsError`, `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError` |
+| Formula record too short / cce past the record / bad RPN | `M3FormulaTest.TruncatedFormulaIsError`, `CceBeyondRecordDegradesToCachedValue`, `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError`; unsupported tokens keep the cell with a cached value and a warning (`UnsupportedTokenDegradesToCachedValue`) |
 | STRING without a parked FORMULA / STRING characters past the record | `M3SheetFormulaTest.StringWithoutPendingFormulaIsError`, `StringTruncatedCharactersAreError` |
 | ARRAY header too short / cce past the record / inverted range | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError` |
 | SHRFMLA without a preceding FORMULA / truncated rgce | `M3SharedTest.SharedFmlaWithoutFormulaIsError`, `SharedFmlaRgceTruncatedIsError` |

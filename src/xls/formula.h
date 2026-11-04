@@ -98,10 +98,19 @@ struct FormulaExp {
   RefPart cell;
 };
 
+// An RPN token the parser recognizes but cannot render to A1 text (ptgName,
+// ptgMemArea, 3-D references without a sheet table, array constants, ...).
+// The expression is kept only as an error marker so FormulaToText fails with
+// the reason and the cell degrades to its cached value ([MS-XLS] §2.2.2).
+struct FormulaUnsupported {
+  std::string reason;
+};
+
 using FormulaToken =
     std::variant<FormulaInt, FormulaNum, FormulaStr, FormulaBool, FormulaErr,
                  FormulaMissing, FormulaRef, FormulaArea, FormulaFunc,
-                 FormulaBinaryOp, FormulaUnaryOp, FormulaParen, FormulaExp>;
+                 FormulaBinaryOp, FormulaUnaryOp, FormulaParen, FormulaExp,
+                 FormulaUnsupported>;
 
 // One node of the parsed expression: a token plus, for operators, the parsed
 // operand sub-expressions it consumed while reading the RPN stream.

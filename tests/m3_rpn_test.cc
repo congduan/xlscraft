@@ -224,6 +224,79 @@ TEST(M3RpnTest, UnknownOpcodeIsError) {
             std::string::npos);
 }
 
+// PtgAttr ([MS-XLS] §2.5.198.25) is a control-token family: 0x19 followed by
+// a selector byte, two bytes of data, and for PtgAttrChoose an rgOffset array.
+TEST(M3RpnTest, PtgAttrIsSkipped) {
+  // 1 + 2 with a PtgAttrIf between the operands.
+  Bytes rpn = PtgInt(1);
+  Bytes two = PtgInt(2);
+  rpn.insert(rpn.end(), two.begin(), two.end());
+  rpn.insert(rpn.end(), {0x19, 0x02, 0x00, 0x00});
+  rpn.push_back(kAdd);
+  auto ast = ParseRpnTokens(rpn);
+  ASSERT_TRUE(ast) << ast.error().message;
+  EXPECT_EQ(ast->operands.size(), 2u);
+  auto text = FormulaToText(*ast);
+  ASSERT_TRUE(text) << text.error().message;
+  EXPECT_EQ(*text, "(1+2)");
+}
+
+TEST(M3RpnTest, PtgAttrChooseSkipsJumpTable) {
+  // PtgAttrChoose: selector 0x04, cOffset = 1 → two 2-byte offsets follow.
+  Bytes rpn = PtgInt(7);
+  rpn.insert(rpn.end(), {0x19, 0x04, 0x01, 0x00});
+  rpn.insert(rpn.end(), {0xAA, 0x00, 0xBB, 0x00});
+  auto ast = ParseRpnTokens(rpn);
+  ASSERT_TRUE(ast) << ast.error().message;
+  const auto* v = std::get_if<FormulaInt>(&ast->token);
+  ASSERT_NE(v, nullptr);
+  EXPECT_EQ(v->value, 7);
+}
+
+TEST(M3RpnTest, PtgRefErrRendersRefLiteral) {
+  // PtgRefErr 0x2A carries two undefined 2-byte fields and no address.
+  auto ast = ParseRpnTokens(Bytes({0x2A, 0x00, 0x00, 0x00, 0x00}));
+  ASSERT_TRUE(ast) << ast.error().message;
+  auto text = FormulaToText(*ast);
+  ASSERT_TRUE(text) << text.error().message;
+  EXPECT_EQ(*text, "#REF!");
+}
+
+TEST(M3RpnTest, BarePtgExpIsAccepted) {
+  // 0x01 is the spec spelling of PtgExp; 0x41 is the array-class variant real
+  // writers emit. Both carry rw + ColRelU.
+  auto ast = ParseRpnTokens(Bytes({0x01, 0x02, 0x00, 0x03, 0xC0}));
+  ASSERT_TRUE(ast) << ast.error().message;
+  const auto* exp = std::get_if<FormulaExp>(&ast->token);
+  ASSERT_NE(exp, nullptr);
+  EXPECT_EQ(exp->cell.row, 2);
+  EXPECT_EQ(exp->cell.col, 3);
+}
+
+TEST(M3FormulaTest, UnsupportedTokenDegradesToCachedValue) {
+  // PtgName 0x23 cannot be rendered without the Lbl table; the cached 3.0
+  // must survive as the cell value.
+  Bytes rec;
+  xls::test::Put16(rec, 0);
+  xls::test::Put16(rec, 0);
+  xls::test::Put16(rec, 0);                           // ixfe
+  xls::test::Put64(rec, 0x4008000000000000ULL);       // 3.0
+  xls::test::Put16(rec, 0x0000);                      // number cache
+  xls::test::Put32(rec, 0);                           // chn
+  const Bytes rgce = {0x23, 0x01, 0x00, 0x00, 0x00};  // ptgName
+  xls::test::Put16(rec, static_cast<uint16_t>(rgce.size()));
+  rec.insert(rec.end(), rgce.begin(), rgce.end());
+
+  auto cell = ParseFormula(rec, {});
+  ASSERT_TRUE(cell) << cell.error().message;
+  EXPECT_EQ(cell->result_kind, FormulaCell::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(cell->number_value, 3.0);
+  auto text = FormulaToText(cell->expression);
+  ASSERT_FALSE(text);
+  EXPECT_NE(text.error().message.find("unsupported ptg opcode"),
+            std::string::npos);
+}
+
 // ---- FORMULA record ----
 
 TEST(M3FormulaTest, ParsesFormulaRecordHeader) {
@@ -264,8 +337,10 @@ TEST(M3FormulaTest, TruncatedFormulaIsError) {
   ASSERT_FALSE(cell);
 }
 
-TEST(M3FormulaTest, CceBeyondRecordIsError) {
-  // Header declares cce=10 but only 3 rgce bytes follow.
+TEST(M3FormulaTest, CceBeyondRecordDegradesToCachedValue) {
+  // Header declares cce=10 but only 3 rgce bytes follow. The cell header and
+  // cached value are intact, so the formula degrades instead of rejecting the
+  // workbook.
   Bytes rec;
   auto put16 = [&rec](uint16_t v) {
     rec.push_back(static_cast<uint8_t>(v & 0xFF));
@@ -282,8 +357,11 @@ TEST(M3FormulaTest, CceBeyondRecordIsError) {
   put16(10);
   rec.insert(rec.end(), {0x1E, 0x01, 0x00});
   auto cell = ParseFormula(rec, {});
-  ASSERT_FALSE(cell);
-  EXPECT_NE(cell.error().message.find("rgce truncated"), std::string::npos);
+  ASSERT_TRUE(cell) << cell.error().message;
+  EXPECT_EQ(cell->result_kind, FormulaCell::ResultKind::kNumber);
+  auto text = FormulaToText(cell->expression);
+  ASSERT_FALSE(text);
+  EXPECT_NE(text.error().message.find("rgce truncated"), std::string::npos);
 }
 
 TEST(M3FormulaTest, FormulaToTextRendersInfix) {
@@ -317,6 +395,71 @@ TEST(M3FormulaTest, FormulaToTextEscapesQuotes) {
   auto text = FormulaToText(*ast);
   ASSERT_TRUE(text);
   EXPECT_EQ(*text, "\"a\"\"b\"\"c\"");
+}
+
+TEST(M3SheetFormulaTest, UnsupportedFormulaKeepsCellAndWarns) {
+  // A FORMULA whose rgce uses PtgName degrades to its cached number; the
+  // sheet still carries the cell and records one warning.
+  Bytes formula;
+  xls::test::Put16(formula, 4);
+  xls::test::Put16(formula, 2);
+  xls::test::Put16(formula, 0);                       // ixfe
+  xls::test::Put64(formula, 0x4008000000000000ULL);   // 3.0
+  xls::test::Put16(formula, 0x0000);                  // number cache
+  xls::test::Put32(formula, 0);                       // chn
+  const Bytes rgce = {0x23, 0x01, 0x00, 0x00, 0x00};  // ptgName
+  xls::test::Put16(formula, static_cast<uint16_t>(rgce.size()));
+  formula.insert(formula.end(), rgce.begin(), rgce.end());
+
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecFormula, formula);
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 1u);
+  EXPECT_EQ(sheet->cells[0].row, 4);
+  EXPECT_EQ(sheet->cells[0].col, 2);
+  const auto* text = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(text, nullptr);
+  EXPECT_TRUE(text->text.empty());
+  EXPECT_EQ(text->result_kind, model::FormulaText::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(text->number_value, 3.0);
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("C5"), std::string::npos);
+  EXPECT_NE(sheet->warnings[0].find("cached value"), std::string::npos);
+}
+
+TEST(M3SheetFormulaTest, BarePtgExpWithoutDefinitionWarnsAndKeepsCell) {
+  // A bare 0x01 PtgExp previously rejected the workbook. With no SHRFMLA it
+  // now falls back to the master reference as text, plus a warning.
+  Bytes formula;
+  xls::test::Put16(formula, 1);
+  xls::test::Put16(formula, 1);
+  xls::test::Put16(formula, 0);
+  for (int i = 0; i < 8; ++i)
+    formula.push_back(0);
+  xls::test::Put16(formula, 0x0000);
+  xls::test::Put32(formula, 0);
+  const Bytes rgce = {0x01, 0x00, 0x00, 0x00, 0xC0};  // ptgExp A1
+  xls::test::Put16(formula, static_cast<uint16_t>(rgce.size()));
+  formula.insert(formula.end(), rgce.begin(), rgce.end());
+
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecFormula, formula);
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 1u);
+  const auto* text = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(text, nullptr);
+  EXPECT_EQ(text->text, "A1");
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("could not be resolved"),
+            std::string::npos);
 }
 
 // ---- STRING and ARRAY records through ParseSheet ----

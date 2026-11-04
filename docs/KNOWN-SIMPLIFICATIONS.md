@@ -440,20 +440,33 @@ rejected, 0 warnings, 0 crashes** (see REPORT.md). Every rejection below is a
 `std::expected` error; none aborts or hangs. The clusters are recorded so the
 next batch can decide what to lift, not because any single one is fatal.
 
-### Formula token coverage rejects the whole workbook
+### Formula token coverage degrades to the cached value (M5)
 
-A `Formula` whose RPN stream uses a token outside the M3 set makes
-`ParseWorkbook` fail, so one unsupported formula discards an otherwise
-readable workbook. 18/100 baseline files hit this: `ptgAttr` 0x19 (6),
-`ptgName` 0x23 (1), `ptgMemArea` 0x26 (1), `ptgMemFunc` 0x29 (1),
-`ptgAreaErr` 0x2B (1), `ptgArea3d` 0x3B (1), array-class binary operators
-0x43 (2), class-tagged `ptgSheet` 0x5A (1), reserved 0x60 (2), and bare
-`ptgExp` 0x01 (2). The parser also only accepts `ptgExp` with the array-class
-bit (`0x41`); three more files carry a truncated `0x41` payload and reject.
+A `Formula` whose RPN stream uses a token outside the render set used to make
+`ParseWorkbook` fail, so one unsupported formula discarded an otherwise
+readable workbook. The parser now renders what is unambiguous and degrades
+the rest: the cell keeps its cached result, the formula text is left empty,
+and the sheet records a warning. 18/100 baseline files hit this cluster.
 
-**Plan:** render the missing tokens where the A1 text is unambiguous, and
-otherwise degrade the cell to its cached value with a warning instead of
-rejecting the workbook. That single change lifts the largest cluster.
+Handled without degradation:
+- `ptgAttr` 0x19 control tokens are skipped (including the variable-length
+  `PtgAttrChoose` jump table); they push no value.
+- `ptgRefErr` 0x2A / `ptgAreaErr` 0x2B render as `#REF!`.
+- bare `ptgExp` 0x01 is accepted like 0x41 and resolves through the same
+  shared/array-formula path.
+
+Degraded to the cached value (still counted as converted):
+- `ptgName` 0x23 (the corpus cluster's "0x43 array-class add" is actually
+  `PtgName` value class — [MS-XLS] §2.5.198.25),
+- `ptgMemArea` 0x26 / `ptgMemFunc` 0x29,
+- `ptgRef3d` 0x3A/0x5A and `ptgArea3d` 0x3B/0x5B: resolving `ixti` needs the
+  EXTERNSHEET table, which this layer does not carry, so no sheet-qualified
+  text is invented,
+- `ptgArray` 0x20/0x40/0x60 (the "reserved 0x60" cluster is `PtgArray`),
+- any truncated token payload.
+
+**Plan:** landed in M5. Rendering 3-D references with `'Sheet'!A1:B2` needs an
+EXTERNSHEET/SupBook mapping and stays open; until then those formulas degrade.
 
 ### An orphan cached STRING rejects the workbook
 

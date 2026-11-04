@@ -41,16 +41,39 @@ constexpr uint8_t kPtgPercent = 0x14;
 constexpr uint8_t kPtgParen = 0x15;
 constexpr uint8_t kPtgMissArg = 0x16;
 constexpr uint8_t kPtgStr = 0x17;
+constexpr uint8_t kPtgAttr =
+    0x19;                          // control-token family (second byte selects)
 constexpr uint8_t kPtgErr = 0x1C;  // one BErr byte (§2.5.198.2)
 constexpr uint8_t kPtgBool = 0x1D;
 constexpr uint8_t kPtgInt = 0x1E;
 constexpr uint8_t kPtgNum = 0x1F;
 constexpr uint8_t kPtgFunc = 0x21;
 constexpr uint8_t kPtgFuncVar = 0x22;
-constexpr uint8_t kPtgRef = 0x24;    // 0x44 value class, 0x64 array class
-constexpr uint8_t kPtgArea = 0x25;   // 0x45 value class, 0x65 array class
-constexpr uint8_t kPtgRefN = 0x2C;   // 0x4C value class, 0x6C array class
-constexpr uint8_t kPtgAreaN = 0x2D;  // 0x4D value class, 0x6D array class
+constexpr uint8_t kPtgRef = 0x24;      // 0x44 value class, 0x64 array class
+constexpr uint8_t kPtgArea = 0x25;     // 0x45 value class, 0x65 array class
+constexpr uint8_t kPtgRefErr = 0x2A;   // 0x4A value class, 0x6A array class
+constexpr uint8_t kPtgAreaErr = 0x2B;  // 0x4B value class, 0x6B array class
+constexpr uint8_t kPtgRefN = 0x2C;     // 0x4C value class, 0x6C array class
+constexpr uint8_t kPtgAreaN = 0x2D;    // 0x4D value class, 0x6D array class
+
+// PtgAttr (0x19, [MS-XLS] §2.5.198.25) is a family selected by the second
+// byte. Every form is a control token or a no-op for value semantics, so the
+// text renderer can skip it. PtgAttrChoose alone carries a variable-length
+// rgOffset array; its count is cOffset + 1 ([MS-XLS] §2.5.198.34).
+constexpr uint8_t kPtgAttrSemi = 0x01;
+constexpr uint8_t kPtgAttrIf = 0x02;
+constexpr uint8_t kPtgAttrChoose = 0x04;
+constexpr uint8_t kPtgAttrGoto = 0x08;
+constexpr uint8_t kPtgAttrSum = 0x10;
+constexpr uint8_t kPtgAttrBaxcel = 0x20;
+constexpr uint8_t kPtgAttrBaxcelSemi = 0x21;
+constexpr uint8_t kPtgAttrSpace = 0x40;
+constexpr uint8_t kPtgAttrSpaceSemi = 0x41;
+constexpr uint8_t kPtgAttrChooseFlag = 0x04;
+
+// BErr #REF! ([MS-XLS] §2.5.198.2): ptgRefErr/ptgAreaErr denote references
+// whose target was deleted, which Excel renders as #REF!.
+constexpr uint8_t kBErrRef = 0x17;
 
 // Class variants share the operand layout of their base token: adding 0x20
 // (value class) or 0x40 (array class) to a base in 0x01..0x3D yields the
@@ -270,6 +293,39 @@ bool ReadPtgStr(Reader* r, Bytes rgce, FormulaStr* out) {
   return true;
 }
 
+// Skips one PtgAttr control token ([MS-XLS] §2.5.198.25). The second byte
+// selects the form; every form is 4 bytes except PtgAttrChoose, which appends
+// an rgOffset array of cOffset + 1 2-byte offsets. Unknown selector values are
+// rejected so a mis-parse cannot silently consume formula bytes.
+bool SkipPtgAttr(Reader* r) {
+  uint8_t grbit = 0;
+  uint16_t data = 0;
+  if (!r->U8(&grbit) || !r->U16(&data)) {
+    return false;
+  }
+  switch (grbit) {
+    case kPtgAttrSemi:
+    case kPtgAttrIf:
+    case kPtgAttrGoto:
+    case kPtgAttrSum:
+    case kPtgAttrBaxcel:
+    case kPtgAttrBaxcelSemi:
+    case kPtgAttrSpace:
+    case kPtgAttrSpaceSemi:
+      return true;
+    case kPtgAttrChoose: {
+      const size_t offsets = static_cast<size_t>(data) + 1;
+      if (offsets > (r->data.size() - r->pos) / 2) {
+        return false;
+      }
+      r->pos += offsets * 2;
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 }  // namespace
 
 std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
@@ -349,6 +405,14 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
       push_node(FormulaNode{FormulaMissing{}, {}});
       continue;
     }
+    // PtgAttr: a control token that pushes no value. Skipping it keeps the
+    // surrounding expression renderable; PtgAttrChoose carries its jump table
+    // in the rgce and SkipPtgAttr consumes it.
+    if (code == kPtgAttr) {
+      if (!SkipPtgAttr(&r))
+        return fail("ptgAttr truncated");
+      continue;
+    }
 
     // --- Reference tokens (base + optional class bits) ---
     const uint8_t base = code & kPtgBaseMask;
@@ -381,8 +445,27 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
       continue;
     }
 
-    // --- Shared-formula reference (ptgExp, array class only) ---
-    if (code == (kPtgExp | 0x40)) {
+    // --- Deleted references (ptgRefErr / ptgAreaErr) ---
+    // Both carry two undefined 2-byte fields and no address. Excel renders
+    // them as #REF!, which is unambiguous and keeps the formula text valid.
+    if (code == kPtgRefErr || code == (kPtgRefErr | 0x20) ||
+        code == (kPtgRefErr | 0x40) || code == kPtgAreaErr ||
+        code == (kPtgAreaErr | 0x20) || code == (kPtgAreaErr | 0x40)) {
+      if (!r.Has(4))
+        return fail("ptgRefErr truncated");
+      r.pos += 4;
+      FormulaErr t;
+      t.code = kBErrRef;
+      push_node(FormulaNode{t, {}});
+      continue;
+    }
+
+    // --- Shared-formula reference (ptgExp) ---
+    // The token has no class variants in the spec; 0x41 is accepted because
+    // real writers emit it with the array-class bit set. A bare 0x01 is the
+    // same payload ([MS-XLS] §2.5.198.114) and previously rejected the whole
+    // workbook, so both spellings now resolve through the same path.
+    if (code == kPtgExp || code == (kPtgExp | 0x40)) {
       RefPart part;
       if (!ReadRefHalf(&r, &part))
         return fail("ptgExp truncated");
@@ -509,16 +592,10 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
     return std::unexpected(FormulaError{"FORMULA chn truncated"});
   }
   r.pos += 4;
-  uint16_t cce = 0;
-  if (!r.U16(&cce)) {
-    return std::unexpected(FormulaError{"FORMULA cce truncated"});
-  }
-  if (!r.Has(cce)) {
-    return std::unexpected(FormulaError{"FORMULA rgce truncated"});
-  }
 
   // Cached result type from the FormulaValue type bits ([MS-XLS] §2.5.267):
-  // grbit 15..14 — 0 number, 1 boolean, 2 error, 3 string (via STRING).
+  // grbit 15..14 — 0 number, 1 boolean, 2 error, 3 string (via STRING). Decode
+  // it before rgce so a truncated formula still carries its cached value.
   const uint16_t type = (grbit >> 14) & 0x03;
   switch (type) {
     case 0:
@@ -538,9 +615,28 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
       break;
   }
 
+  uint16_t cce = 0;
+  if (!r.U16(&cce)) {
+    // A FORMULA whose header is complete enough for the cached value still
+    // produces a cell; the missing rgce only costs the formula text.
+    cell.expression =
+        FormulaNode{FormulaUnsupported{"FORMULA cce truncated"}, {}};
+    return cell;
+  }
+  if (!r.Has(cce)) {
+    cell.expression =
+        FormulaNode{FormulaUnsupported{"FORMULA rgce truncated"}, {}};
+    return cell;
+  }
+
+  // An unrecognized token degrades only the formula text. The cached result
+  // and cell coordinates are already decoded, so the sheet still keeps the
+  // cell instead of rejecting the workbook.
   auto expression = ParseRpnTokens(r.data.subspan(r.pos, cce));
   if (!expression) {
-    return std::unexpected(std::move(expression.error()));
+    cell.expression = FormulaNode{
+        FormulaUnsupported{std::move(expression.error().message)}, {}};
+    return cell;
   }
   cell.expression = std::move(*expression);
   return cell;
@@ -782,6 +878,9 @@ std::expected<std::string, FormulaError> FormulaToText(
     }
     out += ")";
     return out;
+  }
+  if (const auto* unsupported = std::get_if<FormulaUnsupported>(&node.token)) {
+    return std::unexpected(FormulaError{unsupported->reason});
   }
   return std::unexpected(FormulaError{"unknown formula node"});
 }
