@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -798,7 +799,12 @@ void AppendFont(pugi::xml_node fonts, const model::Font& font,
       Attr(underline, "val", "double");
     }
   }
-  if (font.color_index != 0 && font.color_index <= kMaxIcvIndex) {
+  if (font.color_set && font.color_index == 0) {
+    // A decoded FONT with icv 0 states black explicitly; keep it so the
+    // element order stays colour-first.
+    pugi::xml_node color = node.append_child("color");
+    Attr(color, "rgb", "FF000000");
+  } else if (font.color_index != 0 && font.color_index <= kMaxIcvIndex) {
     AppendColor(node, "color", static_cast<uint8_t>(font.color_index),
                 workbook);
   }
@@ -817,6 +823,7 @@ struct FillKey {
   uint8_t fore = 0;
   uint8_t back = 0;
   bool operator==(const FillKey&) const = default;
+  std::strong_ordering operator<=>(const FillKey&) const = default;
 };
 
 void AppendFill(pugi::xml_node fills, const FillKey& key,
@@ -869,6 +876,7 @@ struct BorderKey {
   uint8_t top_color = 0;
   uint8_t bottom_color = 0;
   bool operator==(const BorderKey&) const = default;
+  std::strong_ordering operator<=>(const BorderKey&) const = default;
 };
 
 void AppendBorderEdge(pugi::xml_node border, const char* name, uint8_t style,
@@ -943,9 +951,11 @@ std::string StylesXml(const model::Workbook& workbook) {
   }
 
   // Deduplicate fills across the XF table. Index 0 is the mandatory "none"
-  // fill; every XF without an applied fill keeps fillId 0.
+  // fill; every XF without an applied fill keeps fillId 0. The XF count is
+  // bounded by the parser, so the ids fit easily; a map keeps the pass linear.
   const std::vector<model::Xf>& xf_list = workbook.styles.xfs;
   std::vector<FillKey> fill_keys{{0, 0, 0}};
+  std::map<FillKey, size_t> fill_lookup{{{FillKey{}, 0}}};
   std::vector<uint16_t> fill_ids(xf_list.size(), 0);
   for (size_t i = 0; i < xf_list.size(); ++i) {
     const model::Xf& xf = xf_list[i];
@@ -953,12 +963,11 @@ std::string StylesXml(const model::Workbook& workbook) {
       continue;
     }
     const FillKey key{xf.fill.pattern, xf.fill.fore_color, xf.fill.back_color};
-    auto it = std::find(fill_keys.begin(), fill_keys.end(), key);
-    if (it == fill_keys.end()) {
+    auto [it, inserted] = fill_lookup.emplace(key, fill_keys.size());
+    if (inserted) {
       fill_keys.push_back(key);
-      it = fill_keys.end() - 1;
     }
-    fill_ids[i] = static_cast<uint16_t>(it - fill_keys.begin());
+    fill_ids[i] = static_cast<uint16_t>(it->second);
   }
 
   pugi::xml_node fills = root.append_child("fills");
@@ -970,6 +979,7 @@ std::string StylesXml(const model::Workbook& workbook) {
   // Deduplicate borders across the XF table. Index 0 is the mandatory empty
   // border; every XF without an applied border keeps borderId 0.
   std::vector<BorderKey> border_keys{{}};
+  std::map<BorderKey, size_t> border_lookup{{{BorderKey{}, 0}}};
   std::vector<uint16_t> border_ids(xf_list.size(), 0);
   for (size_t i = 0; i < xf_list.size(); ++i) {
     const model::Xf& xf = xf_list[i];
@@ -980,12 +990,11 @@ std::string StylesXml(const model::Workbook& workbook) {
                         xf.border.top_style,  xf.border.bottom_style,
                         xf.border.left_color, xf.border.right_color,
                         xf.border.top_color,  xf.border.bottom_color};
-    auto it = std::find(border_keys.begin(), border_keys.end(), key);
-    if (it == border_keys.end()) {
+    auto [it, inserted] = border_lookup.emplace(key, border_keys.size());
+    if (inserted) {
       border_keys.push_back(key);
-      it = border_keys.end() - 1;
     }
-    border_ids[i] = static_cast<uint16_t>(it - border_keys.begin());
+    border_ids[i] = static_cast<uint16_t>(it->second);
   }
 
   pugi::xml_node borders = root.append_child("borders");
