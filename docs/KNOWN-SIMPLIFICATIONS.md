@@ -231,7 +231,17 @@ Landed: a non-zero `ColInfo.ixfe` writes `<col style>` + `customFormat="1"`
 cell-XF index, and a formatted row without cells still emits its `<row>`.
 See `M2LayoutTest.WritesColumnStyleWhenXfPresent` /
 `WritesRowStyleWhenFormatted` and their omission counterparts. Still not
-modelled: `fBestFit`, `fPhonetic`, outline level and collapsed state.
+modelled: `fBestFit`, `fPhonetic`.
+
+### Row/column outline level and collapsed state
+
+Landed: ColInfo grbit bits 8..10 map to `<col outlineLevel>` and bit 12
+(fCollapsed) to `<col collapsed>` (§2.4.53); Row grbit bits 0..2 map to
+`<row outlineLevel>` and bit 4 (fCollapsed) to `<row collapsed>` (§2.4.221).
+Levels are clamped to the SpreadsheetML cap of 7 (ECMA-376 §18.3.1.13/61).
+See `M2LayoutTest.DecodesRowOutlineLevelAndCollapsed` /
+`DecodesColumnOutlineLevelAndCollapsed`. Still not modelled: `fBestFit`,
+`fPhonetic`, and Guts (0x0080) outline gutter sizes.
 
 ### Default column width alone is dropped
 
@@ -424,11 +434,13 @@ corrupt DBCell position cannot break parsing but also buys no speedup.
 ### Guts is skipped
 
 Guts (0x0080, §2.4.135) carries outline gutter sizes and row/column outline
-levels. SpreadsheetML has no direct gutter-size attribute, and outline levels
-are not mapped in this batch, so the record is registered as skipped.
+levels. Outline levels themselves now land via ColInfo/Row grbit (see the
+outline entry above); SpreadsheetML has no direct gutter-size attribute, and
+Guts is a summary record whose levels duplicate what ColInfo/Row carry, so the
+record stays registered as skipped.
 
-**Plan:** map outline levels to `<row outlineLevel>` / `<col outlineLevel>`
-when outline support is scheduled.
+**Plan:** revisit only if a corpus sample shows Guts levels that disagree with
+the per-row/per-column records.
 
 ### WINDOW2 scroll origin and wScaleNormal are dropped
 
