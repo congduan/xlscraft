@@ -42,27 +42,25 @@ unread, so a formula cell converts to nothing. `Blank`/`MulBlank` become
 
 ## Styles skeleton (M2 batch 2, 2026-11-03)
 
-### XF cells are mapped; font colours and diagonal borders are not
+### XF cells are mapped; cellXfs split and geometry styles are not
 
 `model::Styles` records the XF collection, custom FORMAT strings and FONT
 records. The writer emits `xl/styles.xml` with `<numFmts>` for every FORMAT id
 that ECMA-376 §18.8.30 does not define (all custom ids plus the locale-
-dependent 5-8 and 41-44), `<fonts>`, deduplicated `<fills>` and `<borders>`,
-and one `cellXfs` entry per XF, so each cell's `ixfe` is written as
-`s="<ixfe>"`. Fill pattern (`fls`), fill colours (`icvFore`/`icvBack`), the
-four border edges, alignment (`alc`/`alcV`/`trot`/`fWrap`/`cIndent`/
-`fShrinkToFit`/`fJustLast`/`iReadOrder`) and protection (`fLocked`/`fHidden`)
-now reach the output.
+dependent 5-8 and 41-44), `<fonts>` (including icv colours), deduplicated
+`<fills>` and `<borders>` (including the diagonal line and its direction
+attributes), and one `cellXfs` entry per XF, so each cell's `ixfe` is written
+as `s="<ixfe>"`. Fill pattern (`fls`), fill colours (`icvFore`/`icvBack`), the
+four border edges plus `grbitDiag`/`dgDiag`/`icvDiag`, alignment (`alc`/
+`alcV`/`trot`/`fWrap`/`cIndent`/`fShrinkToFit`/`fJustLast`/`iReadOrder`) and
+protection (`fLocked`/`fHidden`) now reach the output.
 
 Style XFs (`fStyle` 1) are emitted verbatim as cellXfs entries so the index
 stays a direct passthrough; they are not split into `cellStyleXfs`. Column
-widths and row heights are still not emitted. Font colours are still not
-written. Diagonal borders (`grbitDiag`, `dgDiag`, `icvDiag`) are parsed by
-neither the IR nor the writer: `<diagonal/>` is always empty, so a cell with
-a diagonal border loses it.
+widths and row heights are still not emitted.
 
-**Plan:** font colours and diagonal borders in a later styles batch; the
-cellXfs split stays out of scope while `ixfe` is a direct index.
+**Plan:** the cellXfs split stays out of scope while `ixfe` is a direct index;
+geometry styles land with the M4 layout batch.
 
 ### Reserved XF enumeration values fall back to the default
 

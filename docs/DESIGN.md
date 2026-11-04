@@ -174,13 +174,15 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ XF → cellXfs mapping (`ixfe` passthrough, `s` attribute)
 - ✅ FORMAT number format strings (custom `<numFmt>`, ECMA-376 built-in table)
 - ◐ FONT basics (name, height, weight/bold, italic, underline, strikeout);
-  palette colours and the remaining effects are M4
+  icv colours now reach styles.xml (incl. explicit black), remaining
+  effects are M4
 - ◐ STYLE 0x0293 → `<cellStyles>` names (user and built-in); the XF link
   collapses to Normal (M4 batch A, KNOWN-SIMPLIFICATIONS)
 - ✅ PALETTE 0x0092 → `<colors>/<indexedColors>` overrides for indexes 8..63
   (M4 batch A)
-- ✅ fills / borders / alignment / protection → `<fill>`, `<border>`,
-  `<alignment>`, `<protection>` (M4 batch C)
+- ✅ fills / borders (incl. diagonal `grbitDiag`/`dgDiag`/`icvDiag`) /
+  alignment / protection → `<fill>`, `<border>`, `<alignment>`,
+  `<protection>` (M4 batch C + diagonal batch)
 - ✅ column widths (COLINFO) and row heights (ROW) → `<cols>` / `<row>`;
   default width/height → `<sheetFormatPr>` (M2 batch 4). Geometry styles
   (`<col style>`, `<row s>`) are M4.
