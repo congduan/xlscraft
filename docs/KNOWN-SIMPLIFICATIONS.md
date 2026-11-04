@@ -51,7 +51,8 @@ dependent 5-8 and 41-44), `<fonts>`, deduplicated `<fills>` and `<borders>`,
 and one `cellXfs` entry per XF, so each cell's `ixfe` is written as
 `s="<ixfe>"`. Fill pattern (`fls`), fill colours (`icvFore`/`icvBack`), the
 four border edges, alignment (`alc`/`alcV`/`trot`/`fWrap`/`cIndent`/
-`fShrinkToFit`) and protection (`fLocked`/`fHidden`) now reach the output.
+`fShrinkToFit`/`fJustLast`/`iReadOrder`) and protection (`fLocked`/`fHidden`)
+now reach the output.
 
 Style XFs (`fStyle` 1) are emitted verbatim as cellXfs entries so the index
 stays a direct passthrough; they are not split into `cellStyleXfs`. Column
@@ -75,6 +76,11 @@ The style sub-structures have a few values with no ECMA-376 counterpart:
   counted; 0-180 and 255 (vertical text) pass through unchanged.
 - `VertAlign` 5-7 are reserved. The alignment falls back to bottom (2) and is
   counted.
+- `iReadOrder` 3 is reserved (2-bit field). It is reset to 0 (context
+  dependent) and counted; 0-2 map to `readingOrder` 0-2.
+- IcvXF 0x48 is an alias of 0x40, the system foreground. The parser folds it
+  to 64 so the writer's 0-65 domain stays closed; a solid fill whose stream
+  left `icvBack` unset writes `bgColor indexed="65"` (the system background).
 
 `HorizAlign` fills its 3-bit field exactly (0-7), so it has no reserved
 value. The counters are aggregated; no per-cell warning is produced for a

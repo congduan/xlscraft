@@ -180,7 +180,7 @@ Every implemented record has a `kRecXxx` constant in
 | XF — collection order is the `ixfe` index | 0x00E0 | §2.5.19 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesCustomNumberFormatAndCellXf` |
 | XF — fill `fls` / `icvFore` / `icvBack` → `<fill><patternFill>` (`fgColor`/`bgColor`) | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfFill`, `WritesSolidFill`, `DeduplicatesIdenticalFills`, `FillRoundTripsThroughParserAndWriter` |
 | XF — borders `dgLeft`/`dgRight`/`dgTop`/`dgBottom` + `icv*` → `<border>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfBorder`, `WritesBorderEdges`, `DeduplicatesIdenticalBorders`, `BorderRoundTripsThroughParserAndWriter` |
-| XF — alignment `alc`/`fWrap`/`alcV`/`trot`/`cIndent`/`fShrinkToFit` → `<alignment>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfAlignment`, `WritesCellAlignment`, `WritesVerticalTextRotation`, `AlignmentRoundTripsThroughParserAndWriter` |
+| XF — alignment `alc`/`fWrap`/`alcV`/`trot`/`cIndent`/`fShrinkToFit`/`fJustLast`/`iReadOrder` → `<alignment>` | 0x00E0 | §2.5.20 | ✅ | `M4StylesTest.ParsesXfAlignment`, `ParsesJustLastAndReadingOrder`, `WritesCellAlignment`, `WritesJustLastLineAndReadingOrder`, `WritesVerticalTextRotation`, `AlignmentRoundTripsThroughParserAndWriter` |
 | XF — protection `fLocked` / `fHidden` → `<protection>` | 0x00E0 | §2.4.173 | ✅ | `M4StylesTest.ParsesXfProtection`, `DefaultProtectionIsNotEmitted`, `WritesUnlockedHiddenProtection`, `ProtectionRoundTripsThroughParserAndWriter` |
 | Font — name, height, colour index, weight, attribute bits | 0x0031 | §2.4.146 | ✅ | `ParsesXfFontAndFormat`, `M2XlsxTest.WritesFontFlagsAndFontId` |
 | Format — `ifmt` + compressed `XLUnicodeString` | 0x041E | §2.4.166 | ✅ | `ParsesXfFontAndFormat` |
