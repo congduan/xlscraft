@@ -194,7 +194,16 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   (`<col style>`, `<row s>`) landed with the M4 geometry batch.
 
 ### 6.5 Robustness
-- ☐ deterministic fuzz (record mutation)
+- ✅ deterministic fuzz (record mutation) — a fixed-seed xorshift PRNG applies
+  bit flips / byte overwrites / truncations to a structured synthetic workbook;
+  three entry points (ParseGlobals, ParseWorkbook, ParseSheet incl. mutated
+  offsets) must return through `std::expected` — never crash, never hang
+  (`M5FuzzTest.*`, 3 entry points x 8 seeds x 300 rounds)
+- ✅ corruption messages carry stream offset — `Record` exposes the record
+  header's offset in the stream and `ErrorAt` appends "at offset N" to
+  corruption messages; `ParseSheet` shifts the base so substream errors report
+  whole-Workbook-stream positions (`M5FuzzTest.CorruptionErrorsCarryStreamOffset`,
+  `SheetSubstreamErrorsUseWholeStreamOffsets`)
 - ✅ 65536-opcode dispatch probe — every record id through the worksheet and
   globals switches; unknown ids are skipped, known ids fail cleanly
 - ✅ graceful degradation — an unsupported formula token keeps the cell with
@@ -202,7 +211,6 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   an orphan cached `String` is skipped with a warning; a `ColInfo` range
   outside A..IV is ignored with a warning; NaN/Inf numbers become `#NUM!`
   cells instead of failing the write; direct RPN parsing (tests) stays strict
-- ☐ corruption messages carry stream offset
 
 ### 6.6 Encryption
 - ☐ BIFF8 RC4 CryptoAPI (--password)

@@ -583,3 +583,23 @@ than truncating, which keeps silent corruption out of the output.
 
 **Plan:** none; keep strict unless a real Excel file proves the encoding is
 legal.
+
+## Corruption offsets and deterministic fuzz (M5, 2026-11-05)
+
+`Record` now carries the offset of its header within the stream it came from,
+and `ErrorAt` appends "at offset N" to corruption messages; `ParseSheet`
+passes the substream's position as `RecordStream`'s base so sheet errors
+report whole-Workbook-stream offsets. Fuzz coverage is a fixed-seed xorshift
+sweep (bit flip / byte overwrite / truncation, 8 seeds x 300 rounds per entry
+point) over ParseGlobals, ParseWorkbook and ParseSheet — reproduction only
+needs the seed and round count.
+
+**Still not modelled:**
+- The sweep is synthetic-only: no external fuzz corpus (afl/libFuzzer runs or
+  harvested broken files) feeds the parser yet.
+- Offset annotation stops at the two `RecordStream` detection points and the
+  per-record dispatchers; deeper helper errors re-wrap the message but a few
+  (e.g. sub-parser rejections that already embed context) keep their original
+  text.
+- The fuzz harness is a unit-test loop, not a coverage-guided fuzzer — no
+  persistent corpus or `-fsanitize=fuzzer` build exists.
