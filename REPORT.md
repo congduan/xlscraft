@@ -249,3 +249,58 @@ The 286 pre-existing gtest cases all pass; the new case is the only addition.
 | `e51fcb2` | test-only converter driver, magic-based corpus validation, CTest gate |
 | `2dee85d` | rejection cluster ledger in KNOWN-SIMPLIFICATIONS |
 | report commit | this REPORT.md rewrite (no push) |
+
+## 8. M5 graceful-degradation re-test (2026-11-04)
+
+After the M5 robustness batch, the same 100-file POI HSSF corpus was re-run
+with the same driver and classification rules. The §4 baseline numbers above
+are unchanged; this section records the new result.
+
+```
+$ cmake --build build -j 2
+[100%] Built target m4_sheet_test
+
+$ ctest --test-dir build --output-on-failure
+100% tests passed, 0 tests failed out of 305
+
+$ python3 tests/corpus_smoke.py build/tests/corpus_convert
+Summary: 100 files | success 70 | warning 21 | reject 9 | crash 0
+Converted: 91/100 (91.0%)
+PASS: 0 crashes, converted rate above the floor
+```
+
+| Result | Baseline (§4) | M5 | Delta |
+| --- | ---: | ---: | ---: |
+| converted (success + warning) | 67 | 91 | +24 |
+| clean reject | 33 | 9 | -24 |
+| crash | 0 | 0 | 0 |
+
+Remaining rejection clusters:
+
+| Count | Reason |
+| ---: | --- |
+| 2 | `xls: SHRFMLA column is outside the BIFF8 grid` |
+| 2 | `cfb: stream not found` (BIFF5/7 `Book`, out of scope) |
+| 1 | `xls: ARRAY range is inverted` |
+| 1 | `xls: FORMAT string out of bounds` |
+| 1 | `xls: HEADER record too short` |
+| 1 | `xls: SHRFMLA range is inverted` |
+| 1 | `xls: workbook is encrypted (FILEPASS); decryption is not supported` |
+
+The 21 converted-with-warning files use the new degradation paths:
+unsupported RPN tokens keep their cached value, orphan cached `STRING`
+records are skipped, out-of-grid `COLINFO` records are ignored, and NaN/Inf
+numbers become `#NUM!`. Warnings are counted as converted by the gate. The
+net lift is +24 rather than the sum of the cluster sizes because the
+clusters overlap: a file that previously rejected on an unsupported formula
+could only then reveal an orphan `STRING` or a non-finite cached value.
+
+Commits in this batch (local, not pushed):
+
+| Commit | Scope |
+| --- | --- |
+| `bb26d49` | `fix(M5)`: degrade unsupported formula tokens to cached values |
+| `f4adb27` | `fix(M5)`: skip orphan cached STRING records with a warning |
+| `4e8506a` | `fix(M5)`: ignore out-of-grid COLINFO ranges with a warning |
+| `08d9ec5` | `fix(M5)`: map non-finite numbers to `#NUM!` instead of rejecting |
+| `8c25f4f` | `fix(M5)`: detect FILEPASS before parsing encrypted records |

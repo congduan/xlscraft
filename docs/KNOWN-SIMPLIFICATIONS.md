@@ -474,9 +474,13 @@ BIFF8 stores a string-valued `Formula` as `Formula` followed by `String`.
 Three baseline files carry a `String` record with no pending formula (or
 across a record boundary the parser does not track), which used to reject the
 whole workbook. The record is now ignored with a sheet warning; a later valid
-`Formula`/`String` pair is unaffected.
+`Formula`/`String` pair is unaffected. Once the formula-token lift stopped
+rejecting first, eight corpus files reported orphan-STRING warnings; those
+records no longer stop the conversion either.
 
-**Plan:** landed in M5.
+**Plan:** landed in M5. Associating the remaining orphan STRING records with
+their formula (some belong to degraded string-cached/array formulas) needs
+formula-state work and is open.
 
 ### COLINFO ranges outside the BIFF8 grid are ignored (M5)
 
@@ -510,14 +514,17 @@ way; no de-obfuscation or password path is promised here.
 
 ### Non-finite cached values map to #NUM! (M5)
 
-One baseline file (`49761.xls`) has a NaN/Inf cached number. SpreadsheetML
-has no NaN/Inf literal. The parser now turns the cell into a `#NUM!` error
-cell and records a warning; the writer has the same fallback for any
-non-finite `Number` that reaches it directly. The package is never rejected
-for this condition.
+The baseline surfaced this as one file (`49761.xls`) with a NaN/Inf cached
+number; after the earlier M5 lifts stopped other rejects first, ten corpus
+files reach the same writer path. SpreadsheetML has no NaN/Inf literal. The
+parser now turns the cell into a `#NUM!` error cell and records a warning;
+the writer has the same fallback for any non-finite `Number` that reaches it
+directly. The package is never rejected for this condition.
 
-**Plan:** landed in M5; no silent value is invented beyond the Excel error
-literal.
+**Plan:** landed in M5. Most of the newly visible cases are formulas whose
+cached slot is NaN while a `String` record follows, so the lost value is a
+string cache rather than a real number; associating it correctly is the same
+open formula-state work as the orphan STRING entry.
 
 ### Malformed record payloads stay strict
 
