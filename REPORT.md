@@ -209,3 +209,12 @@ No M2 must-fix items remained for this batch.
   scope; they continue to fail the expression with a visible placeholder
   rather than failing the workbook.
 - `STRING` does not chain across `Continue` records.
+
+
+## 安全事件插叙（主控，11-04 09:05 后）
+
+- 腾讯云主机安全告警：/tmp/poi-sparse/.../rde.imf.ru_*.xlsb.xls 恶意文件（POI 收集的真实世界病毒样本）
+- 处置：该文件未进入 xlscraft-corpus（md5 不匹配已拷贝清单）；已删除 /tmp/poi-sparse 整个 clone
+- 语料目录防御性清理：剔除 18 个非 CFB/伪装文件（含 15 个 .xlsb 伪装 .xls 的文件），剩 82 个纯 CFB
+- 影响评估：冒烟测试对象文件均未被该样本污染；文件只被 file/ls 查看，未被执行
+- 后续：冒烟脚本应跳过 file 验证失败的文件（已在 corpus_smoke.py 逻辑中）
