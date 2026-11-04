@@ -2,7 +2,7 @@
 
 - Baseline: `6500a61` (docs(M3): formula record ledger, simplifications,
   milestone flags)
-- Final: `1d6e583` (merge of parallel M4 batches, see "Concurrent work")
+- Final code state: `1d6e583` (merge of parallel M4 batches; later commits are report/ledger edits)
 - Branch: `main`, **not pushed**
 - Date: 2026-11-04
 
@@ -14,7 +14,7 @@
 | 2 | LibreOffice CSV matches formula values | **PASS** — source `.xls` CSV and converted `.xlsx` CSV are byte-identical: `1,2 / 2,yes / 3,` |
 | 3 | `git diff -- src/cfb src/base` empty | **PASS** — empty output |
 | 4 | format-check | **PASS** — `clang-format --dry-run --Werror` clean on every `src/` and `tests/` C++ file |
-| 5 | Split commits, no push | **PASS** (see caveat in "Concurrent work") — 9 M3 commits since baseline, no push |
+| 5 | Split commits, no push | **PASS** (see caveat in "Concurrent work") — 11 M3 commits since baseline, no push |
 
 ### 1.1 Raw ctest
 
