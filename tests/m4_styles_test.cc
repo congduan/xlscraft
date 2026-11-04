@@ -692,16 +692,21 @@ TEST(M4StylesTest, DeduplicatesBordersOnlyAcrossAllDiagonalFields) {
   recolored.border =
       model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 13, false, true, true};
   workbook.styles.xfs.push_back(recolored);
+  // Different diag style (same direction and colour): a distinct entry.
+  model::Xf restyled = with_diag;
+  restyled.border =
+      model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 5, 8, false, true, true};
+  workbook.styles.xfs.push_back(restyled);
 
   const std::string styles = StylesXmlOf(workbook);
-  EXPECT_NE(styles.find("<borders count=\"4\">"), std::string::npos) << styles;
+  EXPECT_NE(styles.find("<borders count=\"5\">"), std::string::npos) << styles;
   const size_t first = styles.find("borderId=\"1\"");
   ASSERT_NE(first, std::string::npos) << styles;
   EXPECT_NE(styles.find("borderId=\"1\"", first + 1), std::string::npos)
       << styles;
   EXPECT_NE(styles.find("borderId=\"2\""), std::string::npos) << styles;
   EXPECT_NE(styles.find("borderId=\"3\""), std::string::npos) << styles;
-  EXPECT_EQ(styles.find("borderId=\"4\""), std::string::npos) << styles;
+  EXPECT_NE(styles.find("borderId=\"4\""), std::string::npos) << styles;
 }
 
 TEST(M4StylesTest, DiagonalBorderRoundTripsThroughParserAndWriter) {
