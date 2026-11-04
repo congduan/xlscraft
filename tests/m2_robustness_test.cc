@@ -50,6 +50,17 @@ bool IsDecodedSheetRecord(uint16_t id) {
     case kRecString:
     case kRecArray:
     case kRecSharedFmla:
+    case kRecIndex:
+    case kRecWindow2:
+    case kRecPane:
+    case kRecScl:
+    case kRecSetup:
+    case kRecLeftMargin:
+    case kRecRightMargin:
+    case kRecTopMargin:
+    case kRecBottomMargin:
+    case kRecVerticalPageBreaks:
+    case kRecHorizontalPageBreaks:
       return true;
     default:
       return false;
