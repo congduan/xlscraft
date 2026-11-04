@@ -655,6 +655,10 @@ constexpr std::string_view kHorizontalAlignments[] = {
 constexpr std::string_view kVerticalAlignments[] = {
     "top", "center", "bottom", "justify", "distributed",
 };
+// trot ([MS-XLS] §2.5.289 XFPropTextRotation): 0..180 degrees, 255 vertical.
+// The parser already drops 181..254, so the writer only sees valid values.
+constexpr uint8_t kMaxTextRotation = 180;
+constexpr uint8_t kVerticalTextRotation = 255;
 
 void AppendAlignment(pugi::xml_node xf, const model::XfAlignment& alignment) {
   pugi::xml_node node = xf.append_child("alignment");
@@ -668,7 +672,8 @@ void AppendAlignment(pugi::xml_node xf, const model::XfAlignment& alignment) {
   }
   // trot uses the same encoding as ST_TextRotation for 0..180 and 255.
   if (alignment.rotation != 0 &&
-      (alignment.rotation <= 180 || alignment.rotation == 255)) {
+      (alignment.rotation <= kMaxTextRotation ||
+       alignment.rotation == kVerticalTextRotation)) {
     Attr(node, "textRotation", std::to_string(alignment.rotation));
   }
   if (alignment.wrap) {
@@ -679,6 +684,12 @@ void AppendAlignment(pugi::xml_node xf, const model::XfAlignment& alignment) {
   }
   if (alignment.shrink_to_fit) {
     Attr(node, "shrinkToFit", "1");
+  }
+  if (alignment.justify_last) {
+    Attr(node, "justifyLastLine", "1");
+  }
+  if (alignment.reading_order != 0) {
+    Attr(node, "readingOrder", std::to_string(alignment.reading_order));
   }
 }
 
@@ -725,6 +736,9 @@ void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
 // applies the workbook's overrides on top. The first eight entries are the
 // fixed system colours Excel reserves for indexes 0..7.
 constexpr size_t kIndexedColorCount = 64;
+constexpr uint8_t kIcvSystemForeground = 64;     // IcvXF alias of Icv 64
+constexpr uint8_t kDefaultBackgroundIndex = 65;  // Icv: system background
+constexpr uint8_t kMaxIcvIndex = 65;             // IcvXF: 0..65 incl. system
 constexpr uint32_t kDefaultIndexedColors[kIndexedColorCount] = {
     0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF,
     0x00FFFF, 0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00,
@@ -770,15 +784,18 @@ uint32_t IndexedColor(const model::Workbook& workbook, uint8_t index) {
   return rgb;
 }
 
-// IcvXF ([MS-XLS] §2.5.20): 0 means the colour is not specified, 64 and 65
-// are the system foreground/background, and 0..63 index the palette.
+// IcvXF ([MS-XLS] §2.5.20): 0 means the colour is not specified, 0x40 (64)
+// is the automatic colour, 64/65 index the system foreground/background, and
+// 0..63 index the palette. The 7-bit IcvXF fields cannot hold 0x48, but the
+// 8-bit icvFore/icvBack of the fill colours can; the parser folds 0x48 into
+// 64 before the writer ever sees it.
 void AppendColor(pugi::xml_node parent, const char* name, uint8_t index,
                  const model::Workbook& workbook) {
-  if (index == 0 || index > 65) {
+  if (index == 0 || index > kMaxIcvIndex) {
     return;
   }
   pugi::xml_node color = parent.append_child(name);
-  if (index >= kIndexedColorCount) {
+  if (index == kIcvSystemForeground || index == kDefaultBackgroundIndex) {
     Attr(color, "indexed", std::to_string(index));
   } else {
     Attr(color, "rgb", ArgbHex(IndexedColor(workbook, index)));
@@ -803,10 +820,11 @@ void AppendFill(pugi::xml_node fills, const FillKey& key,
   }
   AppendColor(pattern, "fgColor", key.fore, workbook);
   // A solid fill renders only icvFore. When the stream left icvBack unset,
-  // write Excel's default background index so consumers do not inherit a
-  // theme colour.
+  // write the default background index (Icv 65) so consumers do not inherit
+  // a theme colour.
   if (key.pattern == 1 && key.back == 0) {
-    Attr(pattern.append_child("bgColor"), "indexed", "64");
+    Attr(pattern.append_child("bgColor"), "indexed",
+         std::to_string(kDefaultBackgroundIndex));
   } else {
     AppendColor(pattern, "bgColor", key.back, workbook);
   }
