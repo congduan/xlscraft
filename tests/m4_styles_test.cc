@@ -491,5 +491,58 @@ TEST(M4StylesTest, ProtectionRoundTripsThroughParserAndWriter) {
       << styles;
 }
 
+model::Workbook WorkbookWithFont(const model::Font& font) {
+  model::Workbook workbook = WorkbookWithXf(model::Xf{});
+  workbook.styles.fonts.push_back(font);
+  return workbook;
+}
+
+TEST(M4StylesTest, WritesFontColor) {
+  model::Font font;
+  font.height_twips = 200;
+  font.name = "Arial";
+  font.color_index = 13;  // palette index 13 resolves to yellow
+  const std::string styles = StylesXmlOf(WorkbookWithFont(font));
+
+  EXPECT_NE(styles.find("<font><color rgb=\"FFFFFF00\"/><sz val=\"10\"/>"
+                        "<name val=\"Arial\"/></font>"),
+            std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, WritesSystemFontColorAsIndexed) {
+  model::Font font;
+  font.name = "Arial";
+  font.color_index = 64;  // Icv: system foreground
+  const std::string styles = StylesXmlOf(WorkbookWithFont(font));
+
+  EXPECT_NE(styles.find("<color indexed=\"64\"/>"), std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, AutomaticFontColorIsNotWritten) {
+  model::Font font;
+  font.name = "Arial";
+  font.color_index = 0x7FFF;  // Icv: automatic (window text)
+  const std::string styles = StylesXmlOf(WorkbookWithFont(font));
+
+  EXPECT_EQ(styles.find("<color"), std::string::npos) << styles;
+}
+
+TEST(M4StylesTest, FontColorRoundTripsThroughParserAndWriter) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial", 200, false, false, 13));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+
+  ASSERT_EQ(workbook->styles.fonts.size(), 1u);
+  EXPECT_EQ(workbook->styles.fonts[0].color_index, 13);
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<color rgb=\"FFFFFF00\"/>"), std::string::npos)
+      << styles;
+}
+
 }  // namespace
 }  // namespace xlscraft::xls

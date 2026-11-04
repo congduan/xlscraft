@@ -618,33 +618,6 @@ void AppendCalcPr(pugi::xml_node root, const model::CalcSettings& calc) {
   }
 }
 
-void AppendFont(pugi::xml_node fonts, const model::Font& font) {
-  pugi::xml_node node = fonts.append_child("font");
-  if (font.weight >= 700) {
-    node.append_child("b");
-  }
-  if (font.italic) {
-    node.append_child("i");
-  }
-  if (font.strikeout) {
-    node.append_child("strike");
-  }
-  if (font.underline != 0) {
-    pugi::xml_node underline = node.append_child("u");
-    if (font.underline == 0x02 || font.underline == 0x22) {
-      Attr(underline, "val", "double");
-    }
-  }
-  if (font.height_twips != 0) {
-    pugi::xml_node size = node.append_child("sz");
-    Attr(size, "val", FormatPoints(font.height_twips));
-  }
-  if (!font.name.empty()) {
-    pugi::xml_node name = node.append_child("name");
-    Attr(name, "val", XmlSafe(font.name));
-  }
-}
-
 // ECMA-376 §18.18.40/§18.18.88 ST_HorizontalAlignment and ST_VerticalAlignment.
 // The BIFF8 HorizAlign/VertAlign values share this order; an out-of-range
 // value is omitted rather than guessed.
@@ -802,6 +775,43 @@ void AppendColor(pugi::xml_node parent, const char* name, uint8_t index,
   }
 }
 
+// FONT ([MS-XLS] §2.4.146) stores an Icv, not an IcvXF: 1..63 are palette
+// indexes, 64/65 the system foreground/background, 0 is unset in this model
+// and 0x7FFF means automatic (window text). Automatic and the chart-only Icv
+// values (0x4D..0x4F, 0x51) get no <color>, which leaves the SpreadsheetML
+// default in place.
+void AppendFont(pugi::xml_node fonts, const model::Font& font,
+                const model::Workbook& workbook) {
+  pugi::xml_node node = fonts.append_child("font");
+  if (font.weight >= 700) {
+    node.append_child("b");
+  }
+  if (font.italic) {
+    node.append_child("i");
+  }
+  if (font.strikeout) {
+    node.append_child("strike");
+  }
+  if (font.underline != 0) {
+    pugi::xml_node underline = node.append_child("u");
+    if (font.underline == 0x02 || font.underline == 0x22) {
+      Attr(underline, "val", "double");
+    }
+  }
+  if (font.color_index != 0 && font.color_index <= kMaxIcvIndex) {
+    AppendColor(node, "color", static_cast<uint8_t>(font.color_index),
+                workbook);
+  }
+  if (font.height_twips != 0) {
+    pugi::xml_node size = node.append_child("sz");
+    Attr(size, "val", FormatPoints(font.height_twips));
+  }
+  if (!font.name.empty()) {
+    pugi::xml_node name = node.append_child("name");
+    Attr(name, "val", XmlSafe(font.name));
+  }
+}
+
 struct FillKey {
   uint8_t pattern = 0;
   uint8_t fore = 0;
@@ -925,10 +935,10 @@ std::string StylesXml(const model::Workbook& workbook) {
     model::Font fallback;
     fallback.height_twips = 200;  // 10 pt, Excel's pre-2007 default
     fallback.name = "Arial";
-    AppendFont(fonts, fallback);
+    AppendFont(fonts, fallback, workbook);
   } else {
     for (const model::Font& font : font_list) {
-      AppendFont(fonts, font);
+      AppendFont(fonts, font, workbook);
     }
   }
 
