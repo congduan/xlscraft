@@ -1419,6 +1419,12 @@ std::expected<std::string, Error> WorksheetXml(
       if (column.hidden) {
         Attr(node, "hidden", "1");
       }
+      if (column.outline_level != 0) {
+        Attr(node, "outlineLevel", std::to_string(column.outline_level));
+      }
+      if (column.collapsed) {
+        Attr(node, "collapsed", "1");
+      }
       if (column.user_set) {
         Attr(node, "customWidth", "1");
       }
@@ -1463,8 +1469,9 @@ std::expected<std::string, Error> WorksheetXml(
     const bool row_format =
         has_xfs && info != nullptr && info->formatted && info->xf_index != 0;
     const bool row_styled =
-        info != nullptr && (info->hidden || info->custom_height ||
-                            auto_height_differs || row_format);
+        info != nullptr &&
+        (info->hidden || info->custom_height || auto_height_differs ||
+         row_format || info->outline_level != 0 || info->collapsed);
 
     bool row_open = false;
     pugi::xml_node row;
@@ -1489,6 +1496,12 @@ std::expected<std::string, Error> WorksheetXml(
         }
         if (info->hidden) {
           Attr(row, "hidden", "1");
+        }
+        if (info->outline_level != 0) {
+          Attr(row, "outlineLevel", std::to_string(info->outline_level));
+        }
+        if (info->collapsed) {
+          Attr(row, "collapsed", "1");
         }
       }
       row_open = true;
