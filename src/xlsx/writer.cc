@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -644,19 +645,22 @@ void AppendFont(pugi::xml_node fonts, const model::Font& font) {
   }
 }
 
-void AppendCellXf(pugi::xml_node cell_xfs, uint16_t num_fmt_id,
-                  uint16_t font_id) {
-  pugi::xml_node xf = cell_xfs.append_child("xf");
-  Attr(xf, "numFmtId", std::to_string(num_fmt_id));
-  Attr(xf, "fontId", std::to_string(font_id));
-  Attr(xf, "fillId", "0");
-  Attr(xf, "borderId", "0");
-  Attr(xf, "xfId", "0");
-  if (num_fmt_id != 0) {
-    Attr(xf, "applyNumberFormat", "1");
+void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
+                  uint16_t fill_id) {
+  pugi::xml_node node = cell_xfs.append_child("xf");
+  Attr(node, "numFmtId", std::to_string(xf.format_index));
+  Attr(node, "fontId", std::to_string(xf.font_index));
+  Attr(node, "fillId", std::to_string(fill_id));
+  Attr(node, "borderId", "0");
+  Attr(node, "xfId", "0");
+  if (xf.format_index != 0) {
+    Attr(node, "applyNumberFormat", "1");
   }
-  if (font_id != 0) {
-    Attr(xf, "applyFont", "1");
+  if (xf.font_index != 0) {
+    Attr(node, "applyFont", "1");
+  }
+  if (fill_id != 0) {
+    Attr(node, "applyFill", "1");
   }
 }
 
@@ -686,9 +690,75 @@ std::string ArgbHex(uint32_t rgb) {
   return std::format("FF{:06X}", rgb);
 }
 
-// xl/styles.xml carries only what M2 batch2 maps: custom number formats,
-// fonts and the XF table. M4 batch A adds named styles and palette overrides;
-// fills, borders and alignment remain M4 scope.
+// ECMA-376 §18.18.55 ST_PatternType. The BIFF8 FillPattern value shares this
+// order for 0..18; a pattern outside the table is written as "none"
+// (docs/KNOWN-SIMPLIFICATIONS.md).
+constexpr std::string_view kPatternTypes[] = {
+    "none",          "solid",          "mediumGray",   "darkGray",
+    "lightGray",     "darkHorizontal", "darkVertical", "darkDown",
+    "darkUp",        "darkGrid",       "darkTrellis",  "lightHorizontal",
+    "lightVertical", "lightDown",      "lightUp",      "lightGrid",
+    "lightTrellis",  "gray125",        "gray0625",
+};
+
+uint32_t IndexedColor(const model::Workbook& workbook, uint8_t index) {
+  uint32_t rgb = kDefaultIndexedColors[index];
+  if (index >= kFirstPaletteColorIndex) {
+    const size_t override = index - kFirstPaletteColorIndex;
+    if (override < workbook.palette.size()) {
+      const model::RgbColor& color = workbook.palette[override];
+      rgb = (static_cast<uint32_t>(color.red) << 16) |
+            (static_cast<uint32_t>(color.green) << 8) | color.blue;
+    }
+  }
+  return rgb;
+}
+
+// IcvXF ([MS-XLS] §2.5.20): 0 means the colour is not specified, 64 and 65
+// are the system foreground/background, and 0..63 index the palette.
+void AppendColor(pugi::xml_node parent, const char* name, uint8_t index,
+                 const model::Workbook& workbook) {
+  if (index == 0 || index > 65) {
+    return;
+  }
+  pugi::xml_node color = parent.append_child(name);
+  if (index >= kIndexedColorCount) {
+    Attr(color, "indexed", std::to_string(index));
+  } else {
+    Attr(color, "rgb", ArgbHex(IndexedColor(workbook, index)));
+  }
+}
+
+struct FillKey {
+  uint8_t pattern = 0;
+  uint8_t fore = 0;
+  uint8_t back = 0;
+  bool operator==(const FillKey&) const = default;
+};
+
+void AppendFill(pugi::xml_node fills, const FillKey& key,
+                const model::Workbook& workbook) {
+  pugi::xml_node fill = fills.append_child("fill");
+  pugi::xml_node pattern = fill.append_child("patternFill");
+  Attr(pattern, "patternType",
+       key.pattern < std::size(kPatternTypes) ? kPatternTypes[key.pattern]
+                                              : "none");
+  if (key.pattern == 0) {
+    return;
+  }
+  AppendColor(pattern, "fgColor", key.fore, workbook);
+  // A solid fill renders only icvFore. When the stream left icvBack unset,
+  // write Excel's default background index so consumers do not inherit a
+  // theme colour.
+  if (key.pattern == 1 && key.back == 0) {
+    Attr(pattern.append_child("bgColor"), "indexed", "64");
+  } else {
+    AppendColor(pattern, "bgColor", key.back, workbook);
+  }
+}
+
+// xl/styles.xml carries custom number formats, fonts, fills, borders and the
+// XF table. M4 batch A added named styles and palette overrides.
 std::string StylesXml(const model::Workbook& workbook) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("styleSheet");
@@ -738,11 +808,30 @@ std::string StylesXml(const model::Workbook& workbook) {
     }
   }
 
+  // Deduplicate fills across the XF table. Index 0 is the mandatory "none"
+  // fill; every XF without an applied fill keeps fillId 0.
+  const std::vector<model::Xf>& xf_list = workbook.styles.xfs;
+  std::vector<FillKey> fill_keys{{0, 0, 0}};
+  std::vector<uint16_t> fill_ids(xf_list.size(), 0);
+  for (size_t i = 0; i < xf_list.size(); ++i) {
+    const model::Xf& xf = xf_list[i];
+    if (!xf.fill.applied) {
+      continue;
+    }
+    const FillKey key{xf.fill.pattern, xf.fill.fore_color, xf.fill.back_color};
+    auto it = std::find(fill_keys.begin(), fill_keys.end(), key);
+    if (it == fill_keys.end()) {
+      fill_keys.push_back(key);
+      it = fill_keys.end() - 1;
+    }
+    fill_ids[i] = static_cast<uint16_t>(it - fill_keys.begin());
+  }
+
   pugi::xml_node fills = root.append_child("fills");
-  Attr(fills, "count", "1");
-  pugi::xml_node fill = fills.append_child("fill");
-  pugi::xml_node pattern = fill.append_child("patternFill");
-  Attr(pattern, "patternType", "none");
+  Attr(fills, "count", std::to_string(fill_keys.size()));
+  for (const FillKey& key : fill_keys) {
+    AppendFill(fills, key, workbook);
+  }
 
   pugi::xml_node borders = root.append_child("borders");
   Attr(borders, "count", "1");
@@ -764,13 +853,12 @@ std::string StylesXml(const model::Workbook& workbook) {
   // One cellXf per XF record, in record order, so the BIFF8 ixfe is also the
   // SpreadsheetML `s` index. cellXfs must hold at least one entry.
   pugi::xml_node cell_xfs = root.append_child("cellXfs");
-  const std::vector<model::Xf>& xf_list = workbook.styles.xfs;
   Attr(cell_xfs, "count", std::to_string(std::max<size_t>(xf_list.size(), 1)));
   if (xf_list.empty()) {
-    AppendCellXf(cell_xfs, 0, 0);
+    AppendCellXf(cell_xfs, model::Xf{}, 0);
   } else {
-    for (const model::Xf& xf : xf_list) {
-      AppendCellXf(cell_xfs, xf.format_index, xf.font_index);
+    for (size_t i = 0; i < xf_list.size(); ++i) {
+      AppendCellXf(cell_xfs, xf_list[i], fill_ids[i]);
     }
   }
 

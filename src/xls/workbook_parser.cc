@@ -59,8 +59,9 @@ constexpr size_t kBofFieldSize = 4;  // vers (2) + dt (2)
 constexpr uint16_t kBofVersBiff8 = 0x0600;
 constexpr uint16_t kBofDtGlobals = 0x0005;
 
-// XF ([MS-XLS] §2.4.173): ifnt (2), ifmt (2), then the flag word. The
-// alignment/border/fill body that follows is M4 scope.
+// XF ([MS-XLS] §2.4.173): ifnt (2), ifmt (2), the flag word (2), then the
+// 14-byte CellXF body. CellXF ([MS-XLS] §2.5.20) packs alignment into the
+// first four bytes, borders into the next four, and fill into the last six.
 constexpr size_t kXfMinSize = 20;
 constexpr size_t kXfFontOffset = 0;
 constexpr size_t kXfFormatOffset = 2;
@@ -70,6 +71,46 @@ constexpr uint16_t kXfHiddenFlag = 0x0002;
 constexpr uint16_t kXfStyleFlag = 0x0004;
 constexpr uint16_t kXfParentMask = 0xFFF0;
 constexpr uint16_t kXfParentShift = 4;
+
+// CellXF alignment: alc (3 bits), fWrap (1), alcV (3), fJustLast (1), then
+// trot (1 byte) and cIndent/fShrinkToFit/reserved1/iReadOrder (1 byte).
+constexpr size_t kXfAlignOffset = 6;
+constexpr size_t kXfRotationOffset = 7;
+constexpr size_t kXfIndentOffset = 8;
+constexpr uint8_t kXfHorizontalMask = 0x07;
+constexpr uint8_t kXfWrapFlag = 0x08;
+constexpr uint8_t kXfVerticalMask = 0x70;
+constexpr uint8_t kXfVerticalShift = 4;
+constexpr uint8_t kXfIndentMask = 0x0F;
+constexpr uint8_t kXfShrinkFlag = 0x10;
+constexpr uint8_t kMaxHorizontalAlign = 7;    // HorizAlign 0..7
+constexpr uint8_t kDefaultVerticalAlign = 2;  // bottom
+constexpr uint8_t kMaxVerticalAlign = 4;      // VertAlign 0..4
+constexpr uint8_t kVerticalTextRotation = 255;
+
+// CellXF border: dgLeft/dgRight/dgTop/dgBottom (4 bits each) and
+// icvLeft/icvRight/grbitDiag in the first DWORD; icvTop/icvBottom/icvDiag/
+// dgDiag/fHasXFExt/fls in the second; icvFore/icvBack in the trailing WORD.
+constexpr size_t kXfBorderOffset = 10;
+constexpr size_t kXfBorderColorsOffset = 14;
+constexpr size_t kXfFillColorsOffset = 18;
+constexpr uint32_t kXfBorderLeftStyleMask = 0x0000000F;
+constexpr uint32_t kXfBorderRightStyleMask = 0x000000F0;
+constexpr uint32_t kXfBorderTopStyleMask = 0x00000F00;
+constexpr uint32_t kXfBorderBottomStyleMask = 0x0000F000;
+constexpr uint32_t kXfBorderLeftColorMask = 0x007F0000;
+constexpr uint32_t kXfBorderRightColorMask = 0x3F800000;
+constexpr uint32_t kXfBorderLeftColorShift = 16;
+constexpr uint32_t kXfBorderRightColorShift = 23;
+constexpr uint32_t kXfBorderTopColorMask = 0x0000007F;
+constexpr uint32_t kXfBorderBottomColorMask = 0x00003F80;
+constexpr uint32_t kXfBorderBottomColorShift = 7;
+constexpr uint32_t kXfFillPatternMask = 0xFC000000;
+constexpr uint32_t kXfFillPatternShift = 26;
+constexpr uint8_t kMaxBorderStyle = 13;  // BorderStyle 0..13
+constexpr uint16_t kXfFillForeColorMask = 0x007F;
+constexpr uint16_t kXfFillBackColorMask = 0x3F80;
+constexpr uint16_t kXfFillBackColorShift = 7;
 
 // FORMAT ([MS-XLS] §2.4.166): ifmt (2), then stFormat as an XLUnicodeString
 // (cch u16, flags u8, characters).
@@ -167,9 +208,22 @@ std::expected<uint16_t, Error> NormalizeFontIndex(uint16_t ifnt) {
   return ifnt < 5 ? ifnt : static_cast<uint16_t>(ifnt - 1);
 }
 
+// Reserved BorderStyle values (14, 15) have no ECMA-376 counterpart. The
+// edge is dropped and the event counted so the caller can surface it.
+uint8_t BorderStyleOrNone(uint32_t raw, model::Diagnostics& diagnostics) {
+  if (raw > kMaxBorderStyle) {
+    ++diagnostics.unmapped_xf_values;
+    return 0;
+  }
+  return static_cast<uint8_t>(raw);
+}
+
 // XF ([MS-XLS] §2.4.173): a cell's ixfe indexes the collection of XF
-// records in the order they appear in the globals substream.
-std::expected<model::Xf, Error> ParseXf(const Record& rec) {
+// records in the order they appear in the globals substream. The CellXF
+// body ([MS-XLS] §2.5.20) supplies alignment, borders and fill; StyleXF
+// records use the same byte offsets, so one parser covers both.
+std::expected<model::Xf, Error> ParseXf(const Record& rec,
+                                        model::Diagnostics& diagnostics) {
   const Bytes data = rec.data;
   if (data.size() < kXfMinSize) {
     return std::unexpected(Error{"XF record too short"});
@@ -186,6 +240,60 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec) {
   xf.hidden = (flags & kXfHiddenFlag) != 0;
   xf.is_style = (flags & kXfStyleFlag) != 0;
   xf.parent = static_cast<uint16_t>((flags & kXfParentMask) >> kXfParentShift);
+
+  const uint8_t align = data[kXfAlignOffset];
+  xf.alignment.horizontal = align & kXfHorizontalMask;
+  xf.alignment.wrap = (align & kXfWrapFlag) != 0;
+  xf.alignment.vertical =
+      static_cast<uint8_t>((align & kXfVerticalMask) >> kXfVerticalShift);
+  if (xf.alignment.vertical > kMaxVerticalAlign) {
+    xf.alignment.vertical = kDefaultVerticalAlign;
+    ++diagnostics.unmapped_xf_values;
+  }
+  xf.alignment.rotation = data[kXfRotationOffset];
+  if (xf.alignment.rotation > 180 &&
+      xf.alignment.rotation != kVerticalTextRotation) {
+    xf.alignment.rotation = 0;
+    ++diagnostics.unmapped_xf_values;
+  }
+  const uint8_t indent = data[kXfIndentOffset];
+  xf.alignment.indent = indent & kXfIndentMask;
+  xf.alignment.shrink_to_fit = (indent & kXfShrinkFlag) != 0;
+  xf.alignment.applied = xf.alignment.horizontal != 0 ||
+                         xf.alignment.vertical != kDefaultVerticalAlign ||
+                         xf.alignment.rotation != 0 ||
+                         xf.alignment.indent != 0 || xf.alignment.wrap ||
+                         xf.alignment.shrink_to_fit;
+
+  const uint32_t border = base::U32(data, kXfBorderOffset);
+  xf.border.left_style =
+      BorderStyleOrNone(border & kXfBorderLeftStyleMask, diagnostics);
+  xf.border.right_style =
+      BorderStyleOrNone((border & kXfBorderRightStyleMask) >> 4, diagnostics);
+  xf.border.top_style =
+      BorderStyleOrNone((border & kXfBorderTopStyleMask) >> 8, diagnostics);
+  xf.border.bottom_style =
+      BorderStyleOrNone((border & kXfBorderBottomStyleMask) >> 12, diagnostics);
+  xf.border.left_color = static_cast<uint8_t>(
+      (border & kXfBorderLeftColorMask) >> kXfBorderLeftColorShift);
+  xf.border.right_color = static_cast<uint8_t>(
+      (border & kXfBorderRightColorMask) >> kXfBorderRightColorShift);
+
+  const uint32_t border_colors = base::U32(data, kXfBorderColorsOffset);
+  xf.border.top_color =
+      static_cast<uint8_t>(border_colors & kXfBorderTopColorMask);
+  xf.border.bottom_color = static_cast<uint8_t>(
+      (border_colors & kXfBorderBottomColorMask) >> kXfBorderBottomColorShift);
+  xf.border.applied = xf.border.left_style != 0 || xf.border.right_style != 0 ||
+                      xf.border.top_style != 0 || xf.border.bottom_style != 0;
+
+  xf.fill.pattern = static_cast<uint8_t>((border_colors & kXfFillPatternMask) >>
+                                         kXfFillPatternShift);
+  const uint16_t fill_colors = base::U16(data, kXfFillColorsOffset);
+  xf.fill.fore_color = static_cast<uint8_t>(fill_colors & kXfFillForeColorMask);
+  xf.fill.back_color = static_cast<uint8_t>(
+      (fill_colors & kXfFillBackColorMask) >> kXfFillBackColorShift);
+  xf.fill.applied = xf.fill.pattern != 0;
   return xf;
 }
 
@@ -506,7 +614,7 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
         break;
       }
       case kRecXf: {
-        auto xf = ParseXf(rec);
+        auto xf = ParseXf(rec, workbook.diagnostics);
         if (!xf) {
           return std::unexpected(std::move(xf.error()));
         }

@@ -118,15 +118,56 @@ struct Font {
   std::string name;           // fontName, UTF-8
 };
 
-// XF ([MS-XLS] §2.4.173): the parts of the record the styles skeleton needs.
-// The alignment, border, fill and protection sub-structures arrive in M4.
+// Fill ([MS-XLS] §2.5.20 CellXF): the fls pattern plus the two IcvXF colour
+// indexes. Values stay in their BIFF8 encoding so the parser does not guess
+// at semantics; the writer maps them to ECMA-376. `applied` is false when the
+// fill renders as none, which lets the writer reuse fill id 0.
+struct XfFill {
+  uint8_t pattern = 0;     // fls: FillPattern
+  uint8_t fore_color = 0;  // icvFore: IcvXF, 0 = not specified
+  uint8_t back_color = 0;  // icvBack: IcvXF, 0 = not specified
+  bool applied = false;    // pattern != 0: the cell carries a visible fill
+};
+
+// Border ([MS-XLS] §2.5.20 CellXF): one BorderStyle and one IcvXF colour per
+// edge. The diagonal flags are not represented yet (KNOWN-SIMPLIFICATIONS).
+struct XfBorder {
+  uint8_t left_style = 0;    // dgLeft: BorderStyle
+  uint8_t right_style = 0;   // dgRight
+  uint8_t top_style = 0;     // dgTop
+  uint8_t bottom_style = 0;  // dgBottom
+  uint8_t left_color = 0;    // icvLeft
+  uint8_t right_color = 0;   // icvRight
+  uint8_t top_color = 0;     // icvTop
+  uint8_t bottom_color = 0;  // icvBottom
+  bool applied = false;      // at least one edge has a line style
+};
+
+// Alignment ([MS-XLS] §2.5.20 CellXF): alc/alcV plus wrap, shrink-to-fit,
+// indent and text rotation. `applied` is false when every field equals the
+// SpreadsheetML default, so the writer omits an empty <alignment>.
+struct XfAlignment {
+  uint8_t horizontal = 0;      // alc: HorizAlign, 0 = general
+  uint8_t vertical = 2;        // alcV: VertAlign, 2 = bottom
+  uint8_t rotation = 0;        // trot: XFPropTextRotation (§2.5.289)
+  uint8_t indent = 0;          // cIndent
+  bool wrap = false;           // fWrap
+  bool shrink_to_fit = false;  // fShrinkToFit
+  bool applied = false;        // any field differs from the default
+};
+
+// XF ([MS-XLS] §2.4.173): a cell or cell-style format record. The style
+// sub-structures keep their BIFF8 values; the writer maps them to ECMA-376.
 struct Xf {
   uint16_t font_index = 0;    // ifnt, normalized: index into styles.fonts
   uint16_t format_index = 0;  // ifmt: numFmtId (built-in or FORMAT record)
   uint16_t parent = 0;        // ixfParent: index into the XF collection
-  bool locked = false;        // grbit.fLocked
+  bool locked = true;         // grbit.fLocked; SpreadsheetML's default too
   bool hidden = false;        // grbit.fHidden
   bool is_style = false;      // grbit.fStyle: cell style XF, not a cell XF
+  XfAlignment alignment;      // CellXF alc/fWrap/alcV/trot/cIndent
+  XfFill fill;                // CellXF fls/icvFore/icvBack
+  XfBorder border;            // CellXF dg*/icv*
 };
 
 // FORMAT ([MS-XLS] §2.4.166): a custom number format string. Built-in
@@ -357,6 +398,10 @@ struct Diagnostics {
   uint32_t unknown_records = 0;        // globals records with no handler
   uint32_t external_link_records = 0;  // SupBook/ExternSheet/ExternName
   uint32_t skipped_defined_names = 0;  // Lbl not renderable by this batch
+  // Reserved XF enumeration values (border styles 14-15, text rotations
+  // 181-254, vertical alignments 5-7). Each occurrence is reset to the
+  // SpreadsheetML default and counted here.
+  uint32_t unmapped_xf_values = 0;
 };
 
 // Calculation settings from the globals CalcCount/CalcMode/CalcPrecision/
