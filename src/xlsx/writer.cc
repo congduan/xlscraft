@@ -266,7 +266,9 @@ std::expected<std::string_view, Error> ErrorText(uint8_t code) {
 }
 
 struct CellOutput {
-  const char* type;  // ST_CellType; nullptr leaves t off (numeric default)
+  // ST_CellType; nullptr leaves t off (numeric default). It must be
+  // initialized: a formula with a numeric cache only fills `text`.
+  const char* type = nullptr;
   std::string text;  // <v> content or the inline string text
   bool inline_string = false;  // write <is><t> instead of <v>
   std::string formula;         // non-empty writes <f> before the value child
