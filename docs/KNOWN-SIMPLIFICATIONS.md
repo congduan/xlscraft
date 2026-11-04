@@ -468,15 +468,15 @@ Degraded to the cached value (still counted as converted):
 **Plan:** landed in M5. Rendering 3-D references with `'Sheet'!A1:B2` needs an
 EXTERNSHEET/SupBook mapping and stays open; until then those formulas degrade.
 
-### An orphan cached STRING rejects the workbook
+### An orphan cached STRING is skipped (M5)
 
-BIFF8 stores a string-valued `Formula` as `Formula` followed by `String`;
-`CompleteStringFormula` requires that pending state. Three files carry a
-`String` record with no pending formula (or across a record boundary the
-parser does not track), and the whole workbook is rejected.
+BIFF8 stores a string-valued `Formula` as `Formula` followed by `String`.
+Three baseline files carry a `String` record with no pending formula (or
+across a record boundary the parser does not track), which used to reject the
+whole workbook. The record is now ignored with a sheet warning; a later valid
+`Formula`/`String` pair is unaffected.
 
-**Plan:** treat an orphan `String` as an inline text cell, or skip it with a
-warning.
+**Plan:** landed in M5.
 
 ### COLINFO ranges outside the BIFF8 grid
 

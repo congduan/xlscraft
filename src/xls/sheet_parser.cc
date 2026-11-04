@@ -489,14 +489,16 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
 }
 
 // Completes a parked string-cache FORMULA with the cached text from its
-// STRING record ([MS-XLS] §2.4.207). A STRING without a parked FORMULA is a
-// corruption error: per §2.4.207 the record MUST follow such a FORMULA.
-std::expected<model::Cell, Error> CompleteStringFormula(
+// STRING record ([MS-XLS] §2.4.207). A STRING without a parked FORMULA is
+// orphaned (the FORMULA may have been skipped or the substream is corrupt):
+// the record is ignored with a warning instead of rejecting the workbook.
+std::expected<std::optional<model::Cell>, Error> CompleteStringFormula(
     const Record& rec, FormulaState& state,
     std::vector<std::string>& warnings) {
   if (!state.has_string_pending) {
-    return std::unexpected(
-        Error{"STRING arrives without a preceding string-cache FORMULA"});
+    warnings.push_back(
+        "STRING record has no pending string-cache formula; ignored it");
+    return std::optional<model::Cell>{};
   }
   if (rec.data.size() < kStringHeaderSize) {
     return std::unexpected(Error{"STRING record too short"});
@@ -520,7 +522,8 @@ std::expected<model::Cell, Error> CompleteStringFormula(
                        " has no definition; wrote its master reference as the "
                        "formula text");
   }
-  return MaterializeFormula(std::move(formula), &warnings);
+  return std::optional<model::Cell>{
+      MaterializeFormula(std::move(formula), &warnings)};
 }
 
 // Parses one ARRAY record ([MS-XLS] §2.4.19) into the substream's array
@@ -1224,7 +1227,9 @@ std::expected<void, Error> AppendCells(
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }
-      cells.push_back(std::move(*cell));
+      if (cell->has_value()) {
+        cells.push_back(std::move(**cell));
+      }
       return {};
     }
     case kRecSharedFmla: {

@@ -544,15 +544,53 @@ TEST(M3SheetFormulaTest, StringRecordCompletesStringCachedFormula) {
   EXPECT_EQ(formula->string_value, "HI");
 }
 
-TEST(M3SheetFormulaTest, StringWithoutPendingFormulaIsError) {
+TEST(M3SheetFormulaTest, OrphanStringIsSkippedWithWarning) {
   Bytes body;
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
   xls::test::Rec(body, kRecString, StringPayload("HI"));
   xls::test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ParseSheet(body, 0);
-  ASSERT_FALSE(sheet.has_value());
-  EXPECT_NE(sheet.error().message.find("STRING"), std::string::npos);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  EXPECT_TRUE(sheet->cells.empty());
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("STRING"), std::string::npos);
+  EXPECT_NE(sheet->warnings[0].find("ignored"), std::string::npos);
+}
+
+TEST(M3SheetFormulaTest, OrphanStringDoesNotConsumeTheNextFormula) {
+  // Skipping the orphan must not disturb the state for a later, valid
+  // FORMULA + STRING pair.
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecString, StringPayload("ORPHAN"));
+  xls::test::Rec(body, kRecFormula, StringCacheFormula(0, 0));
+  xls::test::Rec(body, kRecString, StringPayload("HI"));
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 1u);
+  const auto* formula = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(formula, nullptr);
+  EXPECT_EQ(formula->string_value, "HI");
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("ignored"), std::string::npos);
+}
+
+TEST(M3SheetFormulaTest, OrphanStringWithTruncatedPayloadIsSkipped) {
+  // With no pending formula the payload is never read, so even a malformed
+  // STRING only costs the record itself.
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecString, Bytes{});
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  EXPECT_TRUE(sheet->cells.empty());
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("STRING"), std::string::npos);
 }
 
 TEST(M3SheetFormulaTest, StringTruncatedCharactersAreError) {

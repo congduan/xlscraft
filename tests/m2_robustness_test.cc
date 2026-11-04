@@ -47,7 +47,6 @@ bool IsDecodedSheetRecord(uint16_t id) {
     case kRecDefaultRowHeight:
     case kRecMergeCells:
     case kRecFormula:
-    case kRecString:
     case kRecArray:
     case kRecSharedFmla:
     case kRecIndex:

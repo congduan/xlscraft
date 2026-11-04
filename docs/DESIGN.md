@@ -186,7 +186,8 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   globals switches; unknown ids are skipped, known ids fail cleanly
 - ✅ graceful degradation — an unsupported formula token keeps the cell with
   its cached value and records a warning instead of rejecting the workbook;
-  direct RPN parsing (tests) stays strict
+  an orphan cached `String` is skipped with a warning; direct RPN parsing
+  (tests) stays strict
 - ☐ corruption messages carry stream offset
 
 ### 6.6 Encryption
