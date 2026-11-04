@@ -775,12 +775,13 @@ TEST(M4StylesTest, SplitsStyleAndCellXfs) {
   const std::string styles = StylesXmlOf(*workbook);
 
   // cellStyleXfs holds exactly the style XFs (2 entries), written with the
-  // full XF attribute set like the cellXfs entries.
+  // XF attribute set but no xfId — ECMA-376 §18.8.15 reserves that
+  // attribute for cellXfs entries.
   EXPECT_NE(styles.find("<cellStyleXfs count=\"2\"><xf numFmtId=\"0\" "
-                        "fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" "
+                        "fontId=\"0\" fillId=\"0\" borderId=\"0\" "
                         "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
                         "</xf><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" "
-                        "borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" "
+                        "borderId=\"0\" applyNumberFormat=\"1\" "
                         "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
                         "</xf></cellStyleXfs>"),
             std::string::npos)
@@ -801,6 +802,38 @@ TEST(M4StylesTest, SplitsStyleAndCellXfs) {
             std::string::npos)
       << styles;
   EXPECT_NE(styles.find("<cellStyle name=\"Comma\" xfId=\"1\"/>"),
+            std::string::npos)
+      << styles;
+}
+
+// CellXfParentRemapsToStyleXf: a cell XF's ixfParent names a style XF in the
+// combined table; the cellXfs entry's xfId must land on that style XF's
+// cellStyleXfs-relative index, including a nonzero parent with interleaved
+// records.
+TEST(M4StylesTest, CellXfParentRemapsToStyleXf) {
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0, true, 0x0FFF));  // style XF, index 0
+  Rec(globals, kRecXf, XfPayload(0, 0));                // cell XF, parent 0
+  Rec(globals, kRecXf, XfPayload(0, 164, true, 0));     // style XF, index 2
+  Rec(globals, kRecXf, XfPayload(0, 14, false, 2));     // cell XF, parent 2
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::string styles = StylesXmlOf(*workbook);
+
+  // cellStyleXfs order follows the combined table: index 0 first, index 2
+  // second. The second cellXf references style XF index 2 via xfId="1".
+  EXPECT_NE(styles.find("<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" "
+                        "fillId=\"0\" borderId=\"0\" xfId=\"0\" "
+                        "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
+                        "</xf>"),
+            std::string::npos)
+      << styles;
+  EXPECT_NE(styles.find("<xf numFmtId=\"14\" fontId=\"0\" fillId=\"0\" "
+                        "borderId=\"0\" xfId=\"1\" applyNumberFormat=\"1\" "
+                        "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
+                        "</xf></cellXfs>"),
             std::string::npos)
       << styles;
 }

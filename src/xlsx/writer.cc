@@ -667,14 +667,20 @@ void AppendAlignment(pugi::xml_node xf, const model::XfAlignment& alignment) {
   }
 }
 
+// Appends one <xf> entry. `style_xf` entries live in cellStyleXfs, which
+// per ECMA-376 §18.8.15 carries no xfId (that attribute belongs to cellXfs
+// entries only); the sentinel parameter is ignored there.
 void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
-                  uint16_t fill_id, uint16_t border_id, uint16_t xf_id) {
+                  uint16_t fill_id, uint16_t border_id, uint16_t xf_id,
+                  bool style_xf = false) {
   pugi::xml_node node = cell_xfs.append_child("xf");
   Attr(node, "numFmtId", std::to_string(xf.format_index));
   Attr(node, "fontId", std::to_string(xf.font_index));
   Attr(node, "fillId", std::to_string(fill_id));
   Attr(node, "borderId", std::to_string(border_id));
-  Attr(node, "xfId", std::to_string(xf_id));
+  if (!style_xf) {
+    Attr(node, "xfId", std::to_string(xf_id));
+  }
   if (xf.format_index != 0) {
     Attr(node, "applyNumberFormat", "1");
   }
@@ -1064,7 +1070,6 @@ std::string StylesXml(const model::Workbook& workbook) {
     Attr(style_xf, "fontId", "0");
     Attr(style_xf, "fillId", "0");
     Attr(style_xf, "borderId", "0");
-    Attr(style_xf, "xfId", "0");
   } else {
     // A style XF's parent always points at another style XF ([MS-XLS]
     // §2.5.19): after the split both live in cellStyleXfs, so the index
@@ -1081,7 +1086,7 @@ std::string StylesXml(const model::Workbook& workbook) {
       const uint16_t style_xf_id =
           xf_list[i].parent == kIxfeSentinel ? 0 : xf_list[i].parent;
       AppendCellXf(style_xfs, xf_list[i], fill_ids[i], border_ids[i],
-                   style_xf_id);
+                   style_xf_id, /*style_xf=*/true);
     }
   }
   // One cellXf per cell XF record, in record order. Style XFs leave the
