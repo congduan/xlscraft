@@ -303,6 +303,172 @@ TEST(M3SharedTest, AreaNTokenResolvesNegativeOffsetsFromMaster) {
   EXPECT_EQ(member->text, "C2:D2");
 }
 
+TEST(M3SharedTest, RefNColumnOffsetAtLeftEdgeRelocatesIntoGrid) {
+  // Master A1, shared over A1:B1. The definition references one column left
+  // (-1), which is off-grid for the master; member B1 must resolve to A1.
+  const Bytes rgce = RefNToken(0x0000, -1);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 0, 1, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(0, 1, 1.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "A1");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, RefNRowOffsetAtTopEdgeRelocatesIntoGrid) {
+  // Master A1, shared over A1:A2. The definition references one row up (-1),
+  // which is off-grid for the master; member A2 must resolve to A1.
+  const Bytes rgce = RefNToken(0xFFFF, 0);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(1, 0, 1.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "A1");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, RefNRowOffsetWrapsAtTopOfGrid) {
+  // [MS-XLS] §2.5.198.111: a relative row offset that leaves the grid is
+  // adjusted by 0x10000. From member A1 (row 0) an offset of -1 therefore
+  // wraps to the last row, A65536.
+  const Bytes rgce = RefNToken(0xFFFF, 0);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(1, 0, 1.0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, ExpToken(1, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "A65536");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, AreaNColumnOffsetAtLeftEdgeRelocatesIntoGrid) {
+  // Master A1, shared over A1:B1. The area starts one column left (-1) and
+  // ends at the master's column; member B1 must resolve to A1:B1.
+  const Bytes rgce = AreaNToken(0x0000, 0x0000, -1, 0);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 0, 1, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(0, 1, 1.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "A1:B1");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, RealMasterFormulaKeepsAbsoluteHalfUnshifted) {
+  // The master FORMULA is a real member of the group (ptgExp back at itself
+  // with fShared set) and its definition mixes a relative offset with an
+  // absolute half: the member must relocate only the offset and keep $A$1.
+  Bytes rgce = RefNToken(0x0000, -1);  // one column left
+  const Bytes absolute = RefToken(kPtgRef, 0, 0, false, false);  // $A$1
+  rgce.insert(rgce.end(), absolute.begin(), absolute.end());
+  rgce.push_back(kPtgAdd);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(1, 1, 1.0, ExpToken(1, 1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 1, 1, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(2, 1, 1.0, ExpToken(1, 1)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* master = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(master, nullptr);
+  EXPECT_EQ(master->text, "(A2+$A$1)");
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "(A3+$A$1)");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, RealMasterColumnOffsetWrapsAtLeftEdge) {
+  // Master B1 with a real ptgExp group over B1:C1. The definition references
+  // one column left; for member C1 that offset lands on B1, and for the
+  // master itself it resolves the same way [MS-XLS] §2.5.198.111 describes:
+  // 0 - 1 wraps by 0x100 to column IV.
+  const Bytes rgce = RefNToken(0x0000, -1);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 1, 1.0, ExpToken(0, 1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 1, 2, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(0, 2, 1.0, ExpToken(0, 1)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* master = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(master, nullptr);
+  EXPECT_EQ(master->text, "A1");
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "B1");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, OutOfDomainColumnOffsetFallsBackToCachedValue) {
+  // ColRelNegU ([MS-XLS] §2.5.198.44) is limited to -255..255. An offset of
+  // +256 would wrap by 0x100 back onto the member's own column, minting a
+  // valid-looking reference out of corruption; the member must keep only its
+  // cached value instead.
+  const Bytes rgce = RefNToken(0x0000, 256);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 0, 1, 2, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(0, 1, 9.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_TRUE(member->text.empty());
+  EXPECT_EQ(member->result_kind, model::FormulaText::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(member->number_value, 9.0);
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("shared formula"), std::string::npos)
+      << sheet->warnings[0];
+}
+
 TEST(M3SharedTest, ShiftOutsideTheColumnGridFallsBackToCachedValue) {
   // Master A1 references column E; the member at IV1 (column 255) would land
   // on column 259, which is outside the BIFF8 grid. The member keeps only its
