@@ -148,12 +148,14 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ✅ FORMULA + RPN (M3): FORMULA 0x0006 with ptgInt/Num/Str/Bool/Err/Miss,
   ptgRef/ptgArea (V/A), binary/unary/paren operators and ptgFunc with a
   function-name table → `<f>` formula text
-- ◐ shared/array formulas (M3): ARRAY 0x0221 completes parked ptgExp
-  members and STRING 0x0207 completes string-cache FORMULAs; array member
-  text reuses the ARRAY expression verbatim. Cached string/bool/error
-  results render as `<c t="str"/"b"/"e">` + `<v>` pairs
-  (`tests/m3_xlsx_test.cc`). SHRFMLA 0x04BC shared definitions are the
-  remainder of this milestone.
+- ✅ shared/array formulas (M3): SHRFMLA 0x04BC definitions relocate every
+  relative reference half for each ptgExp member; ARRAY 0x0221 completes
+  parked members with its expression verbatim; STRING 0x0207 completes
+  string-cache FORMULAs. Cached string/bool/error results render as
+  `<c t="str"/"b"/"e">` + `<v>` pairs (`tests/m3_xlsx_test.cc`). A member
+  with no definition keeps the master reference and records a warning.
+  End-to-end coverage: `M3EndToEndTest` builds a real CFB workbook and
+  asserts the converted sheet XML.
 
 ### 6.4 Styles
 - ✅ XF → cellXfs mapping (`ixfe` passthrough, `s` attribute)

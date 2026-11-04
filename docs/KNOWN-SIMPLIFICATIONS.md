@@ -299,12 +299,26 @@ cache carries the BErr code as the integer part of the cached double. An
 error-cache code outside the §2.5.10 table fails the conversion instead of
 writing a wrong `<v>`.
 
-### A ptgExp member with no completing record is dropped silently
+### Shared formulas are flattened into independent formulas
 
-A shared-formula member whose ARRAY or SHRFMLA record never arrives (before
-the sheet's EOF) contributes no cell rather than failing the conversion;
-the completing records themselves error loudly when they arrive without a
-parked FORMULA.
+A SHRFMLA member is written as a standalone `<f>` whose text is the
+master's expression relocated to the member address; the workbook does not
+emit `t="shared"` or the `si` group index. The visible formula is correct,
+but Excel cannot treat the cells as one shared group, so editing the master
+afterwards does not ripple to the members.
 
-**Plan:** revisit with the corpus parity gate.
+**Plan:** emit shared formula groups when corpus parity requires the
+identity, not just the text.
+
+### A shared-formula member with no definition uses the master placeholder
+
+A ptgExp whose master cell has no SHRFMLA definition in the same sheet (the
+definition is absent, or the master lives in another sheet and ptgExp is
+sheet-local) cannot be relocated. The cell still converts: its `<f>` text is
+the master's A1 reference and `SheetEntry::warnings` records the
+degradation, so the workbook is not failed. A SHRFMLA record that arrives
+without a preceding FORMULA is still a hard error.
+
+**Plan:** keep the warning path; cross-sheet shared definitions are outside
+the BIFF8 model used here.
 

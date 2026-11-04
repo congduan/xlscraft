@@ -107,11 +107,13 @@ Every implemented record has a `kRecXxx` constant in
 | RPN truncation / leftover tokens / unknown opcode | — | §2.5.198.114 | ✅ | `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError` |
 | Formula text rendering (infix, refs, quoting) | — | ECMA-376 §18.3.1.40 | ✅ | `M3FormulaTest.FormulaToTextRendersInfix`, `FormulaToTextRendersRefAndFunction`, `FormulaToTextEscapesQuotes` |
 | `<f>` element written verbatim (no `t` attribute guessing) | — | ECMA-376 §18.3.1.4 | ✅ | `tests/m3_rpn_test.cc` sheet tests; `<f>` emitted for every formula cell |
+| Formula end-to-end (CFB → IR → sheet XML) | — | ECMA-376 §18.3.1.40 | ✅ | `M3EndToEndTest.ConvertsFormulasIntoTheIr`, `WritesFormulaElementsAndCachedValues`, `WritesSecondSheetSharedString` |
 | Cached string/bool/error results rendered into `<c t>` | — | ECMA-376 §18.3.1.40, [MS-XLS] §2.5.267 | ✅ | `M3XlsxTest.StringCachedFormulaWritesStrValue`, `BoolCachedFormulaWritesBoolValue`, `ErrorCachedFormulaWritesErrorValue`; an unmapped BErr code fails the write (`ErrorCachedFormulaWithUnknownCodeFails`) |
 | String — cached string completes a string-cache FORMULA | 0x0207 | §2.4.207 | ✅ | `M3SheetFormulaTest.StringRecordCompletesStringCachedFormula`; STRING without a parked FORMULA is an error (`StringWithoutPendingFormulaIsError`); truncated characters rejected (`StringTruncatedCharactersAreError`); no Continue chaining, see KNOWN-SIMPLIFICATIONS |
 | Array — ref8 + grbitNotUsed + cce + rgce | 0x0221 | §2.4.19 | ✅ | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError`; inverted range rejected |
 | Array members via ptgExp → ARRAY range match | — | §2.5.198.114, §2.4.19 | ✅ | `M3SheetFormulaTest.ArrayProvidesExpressionForPtgExpMember`, `ArrayMasterFormulaCellUsesArrayExpression` |
-| SharedFmla — members share the master expression | 0x04BC | §2.4.232 | ✅ | SHRFMLA after a parked ptgExp FORMULA (parser path exercised via the sheet switch); SHRFMLA without a parked FORMULA is an error |
+| SharedFmla — ref8 range + cce + rgce | 0x04BC | §2.4.232 | ✅ | `M3SharedTest.RelocatesRelativeReferencesForMembers`, `AbsoluteHalfIsNotShifted`, `ShiftsBothAxesAcrossAColumnRange`; inverted ranges and truncated rgce rejected (`SharedFmlaRgceTruncatedIsError`, `SharedFmlaWithoutFormulaIsError`) |
+| ptgExp — member resolves against its SHRFMLA master | — | §2.5.198.114 | ✅ | Each relative reference half shifts by the member's offset from the master; absolute halves stay put. A missing definition keeps the master A1 reference as text and records a warning (`MissingDefinitionWarnsAndKeepsMasterPlaceholder`, `DefinitionAfterMemberStillResolves`) |
 
 ## Styles (M2 batch 2)
 
@@ -191,7 +193,7 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | Formula record too short / cce past the record / bad RPN | `M3FormulaTest.TruncatedFormulaIsError`, `CceBeyondRecordIsError`, `M3RpnTest.TruncatedTokenIsError`, `IncompleteExpressionIsError`, `ExtraTokensAreError`, `UnknownOpcodeIsError` |
 | STRING without a parked FORMULA / STRING characters past the record | `M3SheetFormulaTest.StringWithoutPendingFormulaIsError`, `StringTruncatedCharactersAreError` |
 | ARRAY header too short / cce past the record / inverted range | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError` |
-| SHRFMLA without a parked FORMULA / rgce truncated | sheet parser path, see `tests/m3_rpn_test.cc` sheet tests |
+| SHRFMLA without a preceding FORMULA / truncated rgce | `M3SharedTest.SharedFmlaWithoutFormulaIsError`, `SharedFmlaRgceTruncatedIsError` |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
 | FORMAT string past the end of its record | `M2StylesTest.FormatTruncatedStringIsError` |
 | FONT record / font name too short | `M2StylesTest.FontTooShortIsError`, `FontNamePastEndIsError` |
