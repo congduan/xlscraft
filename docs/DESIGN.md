@@ -180,7 +180,10 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   colours plus `<family>` (bFamily) and `<charset>` (bCharSet) (M4 split
   batch, `WritesFontCharsetAndFamily`)
 - ✅ STYLE 0x0293 → `<cellStyles>` names (user and built-in) with the real
-  style-XF index in `xfId` (M4 split batch, `SplitsStyleAndCellXfs`)
+  style-XF index in `xfId` (M4 split batch, `SplitsStyleAndCellXfs`);
+  cellStyleXfs entries carry no `xfId` themselves and a style XF's 0xFFF
+  `ixfParent` sentinel clamps to the root style XF
+  (`CellXfParentRemapsToStyleXf`)
 - ✅ PALETTE 0x0092 → `<colors>/<indexedColors>` overrides for indexes 8..63
   (M4 batch A)
 - ✅ fills / borders (incl. diagonal `grbitDiag`/`dgDiag`/`icvDiag`) /
