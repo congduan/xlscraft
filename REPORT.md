@@ -3,7 +3,9 @@
 - Baseline: `6500a61` (docs(M3): formula record ledger, simplifications,
   milestone flags)
 - Final code state: `1d6e583` (merge of parallel M4 batches; later commits are report/ledger edits)
-- Branch: `main`, **not pushed**
+- Branch: `main`; this session ran no `git push`. An external
+  orchestrator advanced `origin/main` to the merge commit `1d6e583`; the two
+  report commits after it remain local.
 - Date: 2026-11-04
 
 ## 1. Acceptance matrix
