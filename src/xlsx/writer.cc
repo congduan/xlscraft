@@ -646,12 +646,12 @@ void AppendFont(pugi::xml_node fonts, const model::Font& font) {
 }
 
 void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
-                  uint16_t fill_id) {
+                  uint16_t fill_id, uint16_t border_id) {
   pugi::xml_node node = cell_xfs.append_child("xf");
   Attr(node, "numFmtId", std::to_string(xf.format_index));
   Attr(node, "fontId", std::to_string(xf.font_index));
   Attr(node, "fillId", std::to_string(fill_id));
-  Attr(node, "borderId", "0");
+  Attr(node, "borderId", std::to_string(border_id));
   Attr(node, "xfId", "0");
   if (xf.format_index != 0) {
     Attr(node, "applyNumberFormat", "1");
@@ -661,6 +661,9 @@ void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
   }
   if (fill_id != 0) {
     Attr(node, "applyFill", "1");
+  }
+  if (border_id != 0) {
+    Attr(node, "applyBorder", "1");
   }
 }
 
@@ -757,6 +760,57 @@ void AppendFill(pugi::xml_node fills, const FillKey& key,
   }
 }
 
+// ECMA-376 §18.18.3 ST_BorderStyle. The BIFF8 BorderStyle value shares this
+// order for 0..13; index 0 has no attribute (no line).
+constexpr std::string_view kBorderStyles[] = {
+    "",
+    "thin",
+    "medium",
+    "dashed",
+    "dotted",
+    "thick",
+    "double",
+    "hair",
+    "mediumDashed",
+    "dashDot",
+    "mediumDashDot",
+    "dashDotDot",
+    "mediumDashDotDot",
+    "slantDashDot",
+};
+
+struct BorderKey {
+  uint8_t left_style = 0;
+  uint8_t right_style = 0;
+  uint8_t top_style = 0;
+  uint8_t bottom_style = 0;
+  uint8_t left_color = 0;
+  uint8_t right_color = 0;
+  uint8_t top_color = 0;
+  uint8_t bottom_color = 0;
+  bool operator==(const BorderKey&) const = default;
+};
+
+void AppendBorderEdge(pugi::xml_node border, const char* name, uint8_t style,
+                      uint8_t color, const model::Workbook& workbook) {
+  pugi::xml_node edge = border.append_child(name);
+  if (style != 0 && style < std::size(kBorderStyles)) {
+    Attr(edge, "style", kBorderStyles[style]);
+    AppendColor(edge, "color", color, workbook);
+  }
+}
+
+void AppendBorder(pugi::xml_node borders, const BorderKey& key,
+                  const model::Workbook& workbook) {
+  pugi::xml_node border = borders.append_child("border");
+  AppendBorderEdge(border, "left", key.left_style, key.left_color, workbook);
+  AppendBorderEdge(border, "right", key.right_style, key.right_color, workbook);
+  AppendBorderEdge(border, "top", key.top_style, key.top_color, workbook);
+  AppendBorderEdge(border, "bottom", key.bottom_style, key.bottom_color,
+                   workbook);
+  border.append_child("diagonal");
+}
+
 // xl/styles.xml carries custom number formats, fonts, fills, borders and the
 // XF table. M4 batch A added named styles and palette overrides.
 std::string StylesXml(const model::Workbook& workbook) {
@@ -833,14 +887,32 @@ std::string StylesXml(const model::Workbook& workbook) {
     AppendFill(fills, key, workbook);
   }
 
+  // Deduplicate borders across the XF table. Index 0 is the mandatory empty
+  // border; every XF without an applied border keeps borderId 0.
+  std::vector<BorderKey> border_keys{{}};
+  std::vector<uint16_t> border_ids(xf_list.size(), 0);
+  for (size_t i = 0; i < xf_list.size(); ++i) {
+    const model::Xf& xf = xf_list[i];
+    if (!xf.border.applied) {
+      continue;
+    }
+    const BorderKey key{xf.border.left_style, xf.border.right_style,
+                        xf.border.top_style,  xf.border.bottom_style,
+                        xf.border.left_color, xf.border.right_color,
+                        xf.border.top_color,  xf.border.bottom_color};
+    auto it = std::find(border_keys.begin(), border_keys.end(), key);
+    if (it == border_keys.end()) {
+      border_keys.push_back(key);
+      it = border_keys.end() - 1;
+    }
+    border_ids[i] = static_cast<uint16_t>(it - border_keys.begin());
+  }
+
   pugi::xml_node borders = root.append_child("borders");
-  Attr(borders, "count", "1");
-  pugi::xml_node border = borders.append_child("border");
-  border.append_child("left");
-  border.append_child("right");
-  border.append_child("top");
-  border.append_child("bottom");
-  border.append_child("diagonal");
+  Attr(borders, "count", std::to_string(border_keys.size()));
+  for (const BorderKey& key : border_keys) {
+    AppendBorder(borders, key, workbook);
+  }
 
   pugi::xml_node style_xfs = root.append_child("cellStyleXfs");
   Attr(style_xfs, "count", "1");
@@ -855,10 +927,10 @@ std::string StylesXml(const model::Workbook& workbook) {
   pugi::xml_node cell_xfs = root.append_child("cellXfs");
   Attr(cell_xfs, "count", std::to_string(std::max<size_t>(xf_list.size(), 1)));
   if (xf_list.empty()) {
-    AppendCellXf(cell_xfs, model::Xf{}, 0);
+    AppendCellXf(cell_xfs, model::Xf{}, 0, 0);
   } else {
     for (size_t i = 0; i < xf_list.size(); ++i) {
-      AppendCellXf(cell_xfs, xf_list[i], fill_ids[i]);
+      AppendCellXf(cell_xfs, xf_list[i], fill_ids[i], border_ids[i]);
     }
   }
 

@@ -185,5 +185,102 @@ TEST(M4StylesTest, FillRoundTripsThroughParserAndWriter) {
       << styles;
 }
 
+TEST(M4StylesTest, ParsesXfBorder) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // left thin, right medium, top thick, bottom double; left black, right
+  // white; top red, bottom green.
+  const uint32_t border_word =
+      1 | (2u << 4) | (5u << 8) | (6u << 12) | (8u << 16) | (9u << 23);
+  const uint32_t fill_word = 10 | (11u << 7);
+  Rec(globals, kRecXf,
+      XfBody(0, 0, 0x0001, 0, 0, 0, border_word, fill_word, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  const model::XfBorder& border = workbook->styles.xfs[0].border;
+  EXPECT_TRUE(border.applied);
+  EXPECT_EQ(border.left_style, 1);
+  EXPECT_EQ(border.right_style, 2);
+  EXPECT_EQ(border.top_style, 5);
+  EXPECT_EQ(border.bottom_style, 6);
+  EXPECT_EQ(border.left_color, 8);
+  EXPECT_EQ(border.right_color, 9);
+  EXPECT_EQ(border.top_color, 10);
+  EXPECT_EQ(border.bottom_color, 11);
+}
+
+TEST(M4StylesTest, UnknownBorderStyleIsDroppedAndCounted) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // dgLeft = 15 is reserved; the other edges stay empty.
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, 0, 15, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  EXPECT_EQ(workbook->styles.xfs[0].border.left_style, 0);
+  EXPECT_FALSE(workbook->styles.xfs[0].border.applied);
+  EXPECT_EQ(workbook->diagnostics.unmapped_xf_values, 1u);
+}
+
+TEST(M4StylesTest, WritesBorderEdges) {
+  model::Xf xf;
+  xf.border = model::XfBorder{1, 2, 5, 6, 8, 9, 10, 11, true};
+  const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
+
+  EXPECT_NE(
+      styles.find("<borders count=\"2\"><border><left/><right/><top/><bottom/>"
+                  "<diagonal/></border><border><left style=\"thin\"><color "
+                  "rgb=\"FF000000\"/></left><right style=\"medium\"><color "
+                  "rgb=\"FFFFFFFF\"/></right><top style=\"thick\"><color "
+                  "rgb=\"FFFF0000\"/></top><bottom style=\"double\"><color "
+                  "rgb=\"FF00FF00\"/></bottom><diagonal/></border></borders>"),
+      std::string::npos)
+      << styles;
+  EXPECT_NE(styles.find("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" "
+                        "borderId=\"1\" xfId=\"0\" applyBorder=\"1\"/>"),
+            std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, DeduplicatesIdenticalBorders) {
+  model::Workbook workbook = WorkbookWithXf(model::Xf{});
+  model::Xf edged;
+  edged.border = model::XfBorder{1, 0, 0, 0, 8, 0, 0, 0, true};
+  workbook.styles.xfs.push_back(edged);
+  workbook.styles.xfs.push_back(edged);
+
+  const std::string styles = StylesXmlOf(workbook);
+  EXPECT_NE(styles.find("<borders count=\"2\">"), std::string::npos) << styles;
+  const size_t first = styles.find("borderId=\"1\"");
+  ASSERT_NE(first, std::string::npos) << styles;
+  EXPECT_NE(styles.find("borderId=\"1\"", first + 1), std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, BorderRoundTripsThroughParserAndWriter) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  const uint32_t border_word = 1 | (8u << 16);
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, 0, border_word, 0, 0));
+
+  auto workbook = ParseWorkbook(BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecNumber, NumberCell(0, 0, 0, 1.0)}})}},
+      Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<left style=\"thin\"><color rgb=\"FF000000\"/>"
+                        "</left>"),
+            std::string::npos)
+      << styles;
+  EXPECT_NE(styles.find("borderId=\"1\""), std::string::npos) << styles;
+}
+
 }  // namespace
 }  // namespace xlscraft::xls
