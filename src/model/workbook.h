@@ -200,6 +200,92 @@ struct DefaultRowHeight {
   bool zero_height = false;    // fDyZero
 };
 
+// Index ([MS-XLS] §2.4.144): the row range with data and the file positions
+// of the DBCell records that make cell lookup O(1). The converter validates
+// the record structure only; the positions are not used for addressing.
+struct SheetIndex {
+  uint32_t row_first = 0;     // rwMic: first row with data
+  uint32_t row_last = 0;      // rwMac: one past the last row with data
+  uint32_t dbcell_count = 0;  // number of rgibRw file pointers
+};
+
+// Pane ([MS-XLS] §2.4.189): split position and active pane. `x`/`y` hold
+// frozen-pane column/row counts when WINDOW2 marks the panes frozen, and
+// twips (1/20 point) for an unfrozen split.
+struct FreezePanes {
+  uint16_t x = 0;           // xSplit
+  uint16_t y = 0;           // ySplit
+  uint16_t top_row = 0;     // rwTop: first row of the lower-right pane
+  uint16_t left_col = 0;    // colLeft: first column of the lower-right pane
+  uint8_t active_pane = 0;  // PaneType: 0 bottomRight .. 3 topLeft
+};
+
+// Setup ([MS-XLS] §2.4.257): paper size, print scale and orientation. Only
+// values that are defined (fNoPls/fNoOrient clear) are marked set.
+struct PageSetup {
+  enum class Orientation { kDefault, kPortrait, kLandscape };
+  Orientation orientation = Orientation::kDefault;
+  uint16_t paper_size = 0;  // iPaperSize
+  uint16_t scale = 0;       // iScale, percent
+  bool paper_size_set = false;
+  bool scale_set = false;
+};
+
+// Header ([MS-XLS] §2.4.136) and Footer ([MS-XLS] §2.4.124) text. The
+// ampersand commands (&L/&C/&R, &P, ...) are shared with SpreadsheetML and
+// pass through verbatim.
+struct HeaderFooter {
+  std::string header;  // UTF-8
+  std::string footer;  // UTF-8
+  bool header_set = false;
+  bool footer_set = false;
+};
+
+// LeftMargin/RightMargin/TopMargin/BottomMargin ([MS-XLS] §2.4.165, .226,
+// .339, .26) and the header/footer margins carried by Setup. All are inches.
+struct PageMargins {
+  double left = 0.0;
+  double right = 0.0;
+  double top = 0.0;
+  double bottom = 0.0;
+  double header = 0.0;
+  double footer = 0.0;
+  bool left_set = false;
+  bool right_set = false;
+  bool top_set = false;
+  bool bottom_set = false;
+  bool header_set = false;
+  bool footer_set = false;
+};
+
+// One entry of VerticalPageBreaks/HorizontalPageBreaks ([MS-XLS] §2.4.343,
+// §2.4.142). `id` is the zero-based first row/column after the break; `min`
+// and `max` delimit the rows/columns the break spans.
+struct PageBreak {
+  uint16_t id = 0;
+  uint16_t max = 0;
+  uint16_t min = 0;
+};
+
+// Sheet view and page-layout settings ([MS-XLS] Window2/Pane/Scl, Index and
+// the print records). Absent optional fields mean "record not present", so
+// the writer can distinguish a default from an explicit value.
+struct SheetProps {
+  bool window2_seen = false;                // WINDOW2 record present
+  bool show_gridlines = true;               // WINDOW2.fDspGridRt
+  bool show_rowcol = true;                  // WINDOW2.fDspRwColRt
+  bool frozen = false;                      // WINDOW2.fFrozenRt
+  bool frozen_no_split = false;             // WINDOW2.fFrozenNoSplit
+  std::optional<uint16_t> zoom;             // Scl, percent
+  std::optional<FreezePanes> freeze_panes;  // Pane
+  std::optional<SheetIndex> index;          // Index
+  std::optional<PageSetup> page_setup;      // Setup
+  HeaderFooter header_footer;
+  PageMargins margins;
+  std::vector<PageBreak> row_breaks;  // HorizontalPageBreaks
+  std::vector<PageBreak> col_breaks;  // VerticalPageBreaks
+};
+
 // One entry of the workbook's sheet index, decoded from BoundSheet8
 // ([MS-XLS] §2.4.28), together with the contents of the sheet substream
 // located by `boundsheet_pos`.
@@ -218,6 +304,7 @@ struct SheetEntry {
   std::vector<std::string> warnings;
   std::optional<uint16_t> default_col_width;           // DefColWidth, chars
   std::optional<DefaultRowHeight> default_row_height;  // DefaultRowHeight
+  SheetProps props;                                    // view / print settings
 };
 
 // True when the sheet substream is a worksheet and should be written to the
@@ -272,6 +359,24 @@ struct Diagnostics {
   uint32_t skipped_defined_names = 0;  // Lbl not renderable by this batch
 };
 
+// Calculation settings from the globals CalcCount/CalcMode/CalcPrecision/
+// CalcRefMode/CalcDelta/CalcIter records ([MS-XLS] §2.4.31-36). Each field
+// keeps a `*_set` flag so the writer only emits what the stream declared.
+struct CalcSettings {
+  uint16_t mode = 1;  // CalcMode: 0 manual, 1 automatic, 0xFFFF autoNoTable
+  bool mode_set = false;
+  bool a1_mode = true;  // CalcRefMode fA1Mode: 1 A1, 0 R1C1
+  bool ref_mode_set = false;
+  bool iterate = false;  // CalcIter fIter
+  bool iterate_set = false;
+  uint16_t iterations = 100;  // CalcCount cIterations
+  bool iterations_set = false;
+  double delta = 0.0;  // CalcDelta num
+  bool delta_set = false;
+  bool full_precision = true;  // CalcPrecision fFullPrecision
+  bool precision_set = false;
+};
+
 // Format-neutral workbook globals ([MS-XLS] §2.1.7.2). Layers above the
 // parser see this type only, never raw BIFF records.
 struct Workbook {
@@ -287,6 +392,7 @@ struct Workbook {
   std::vector<RgbColor> palette;           // PALETTE overrides, index 8 onward
   uint16_t builtin_fn_group_count = 0;     // BUILTINFNGROUPCOUNT count
   Diagnostics diagnostics;                 // aggregated skip counters
+  std::optional<CalcSettings> calc;        // Calc* records, nullopt when absent
 };
 
 }  // namespace xlscraft::model

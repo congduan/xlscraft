@@ -15,6 +15,7 @@
 #include "xls/sheet_parser.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -832,6 +833,292 @@ std::expected<std::vector<model::MergeRange>, Error> ParseMergeCells(
   return ranges;
 }
 
+// Window2 ([MS-XLS] §2.4.346): 18-byte sheet window record. Only the grbit
+// display flags and the freeze state are kept; rwTop/colLeft are the window
+// scroll origin, not the pane split, which Pane carries.
+constexpr size_t kWindow2Size = 18;
+constexpr size_t kWindow2FlagsOffset = 0;
+constexpr uint16_t kWindow2GridFlag = 0x0002;           // fDspGridRt
+constexpr uint16_t kWindow2RowColFlag = 0x0004;         // fDspRwColRt
+constexpr uint16_t kWindow2FrozenFlag = 0x0008;         // fFrozenRt
+constexpr uint16_t kWindow2FrozenNoSplitFlag = 0x0100;  // fFrozenNoSplit
+constexpr uint16_t kRwColIndexMask = 0x3FFF;
+
+// Pane ([MS-XLS] §2.4.189): x, y, rwTop, colLeft, pnnAcct, reserved.
+constexpr size_t kPaneSize = 10;
+constexpr size_t kPaneXOffset = 0;
+constexpr size_t kPaneYOffset = 2;
+constexpr size_t kPaneTopRowOffset = 4;
+constexpr size_t kPaneLeftColOffset = 6;
+constexpr size_t kPaneActiveOffset = 8;
+constexpr uint8_t kPaneTopLeft = 3;  // PaneType: 0 bottomRight .. 3 topLeft
+constexpr uint16_t kPaneMaxSplit = 32767;
+
+// Scl ([MS-XLS] §2.4.247): nscl / dscl, constrained to 1/10..4 by the spec.
+constexpr size_t kSclSize = 4;
+constexpr int32_t kSclMinZoom = 10;
+constexpr int32_t kSclMaxZoom = 400;
+
+// Setup ([MS-XLS] §2.4.257): 34 bytes. Only paper size, scale, orientation
+// and the header/footer margins are mapped; resolution/copies/page start and
+// the fit-to-page counters have no counterpart in this batch.
+constexpr size_t kSetupSize = 34;
+constexpr size_t kSetupPaperOffset = 0;
+constexpr size_t kSetupScaleOffset = 2;
+constexpr size_t kSetupFlagsOffset = 10;
+constexpr size_t kSetupHeaderMarginOffset = 16;
+constexpr size_t kSetupFooterMarginOffset = 24;
+constexpr uint16_t kSetupPortraitFlag = 0x0002;
+constexpr uint16_t kSetupNoPrinterFlag = 0x0004;
+constexpr uint16_t kSetupNoOrientFlag = 0x0040;
+constexpr uint16_t kSetupMinScale = 10;
+constexpr uint16_t kSetupMaxScale = 400;
+constexpr double kMarginMaxInches = 49.0;
+
+// Header/Footer ([MS-XLS] §2.4.136, §2.4.124) carry an optional
+// XLUnicodeString ([MS-XLS] §2.5.294); a zero-length record means empty text.
+constexpr size_t kHeaderFooterCchOffset = 0;
+constexpr size_t kHeaderFooterFlagsOffset = 2;
+constexpr size_t kHeaderFooterCharsOffset = 3;
+
+// LeftMargin/RightMargin/TopMargin/BottomMargin ([MS-XLS] §2.4.165, .226,
+// .339, .26): a single Xnum in inches.
+constexpr size_t kMarginSize = 8;
+
+// VerticalPageBreaks/HorizontalPageBreaks ([MS-XLS] §2.4.343, §2.4.142):
+// cbrk (2) followed by cbrk Break structures, each id/min/max (2 bytes each).
+constexpr size_t kPageBreaksHeaderSize = 2;
+constexpr size_t kBreakSize = 6;
+constexpr size_t kBreakIdOffset = 0;
+constexpr size_t kBreakMinOffset = 2;
+constexpr size_t kBreakMaxOffset = 4;
+constexpr uint16_t kVerticalBreaksMax = 255;
+constexpr uint16_t kHorizontalBreaksMax = 1026;
+
+// Index ([MS-XLS] §2.4.144): reserved, rwMic, rwMac, ibXF, then one
+// FilePointer per DBCell record. Positions are validated only structurally;
+// the parser does not use them for addressing.
+constexpr size_t kIndexHeaderSize = 16;
+constexpr size_t kIndexRowFirstOffset = 4;
+constexpr size_t kIndexRowLastOffset = 8;
+constexpr size_t kIndexPointerSize = 4;
+constexpr uint32_t kIndexEmptyRow = 0;
+
+// Little-endian IEEE 754 double at `at` ([MS-XLS] §2.5.342 Xnum).
+double ReadDouble(Bytes data, size_t at) {
+  const uint64_t bits = base::U64(data, at);
+  double value = 0.0;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+// Window2 ([MS-XLS] §2.4.346): display flags and the frozen-pane state. The
+// Pane record supplies the split coordinates; the two records may appear in
+// either order, so the flags live on SheetProps and the writer combines them.
+std::expected<void, Error> ParseWindow2(const Record& rec,
+                                        model::SheetProps& props) {
+  if (rec.data.size() < kWindow2Size) {
+    return std::unexpected(Error{"WINDOW2 record too short"});
+  }
+  const uint16_t flags = base::U16(rec.data, kWindow2FlagsOffset);
+  const bool frozen = (flags & kWindow2FrozenFlag) != 0;
+  const bool frozen_no_split = (flags & kWindow2FrozenNoSplitFlag) != 0;
+  if (frozen_no_split && !frozen) {
+    return std::unexpected(Error{"WINDOW2 FROZENNOSPLIT requires FFROZEN"});
+  }
+  props.window2_seen = true;
+  props.show_gridlines = (flags & kWindow2GridFlag) != 0;
+  props.show_rowcol = (flags & kWindow2RowColFlag) != 0;
+  props.frozen = frozen;
+  props.frozen_no_split = frozen_no_split;
+  return {};
+}
+
+// Pane ([MS-XLS] §2.4.189): split position, lower-right pane origin and the
+// active pane. x/y are cells when the panes are frozen and twips otherwise.
+std::expected<model::FreezePanes, Error> ParsePane(const Record& rec) {
+  if (rec.data.size() < kPaneSize) {
+    return std::unexpected(Error{"PANE record too short"});
+  }
+  model::FreezePanes pane;
+  pane.x = base::U16(rec.data, kPaneXOffset);
+  pane.y = base::U16(rec.data, kPaneYOffset);
+  pane.top_row = static_cast<uint16_t>(base::U16(rec.data, kPaneTopRowOffset) &
+                                       kRwColIndexMask);
+  pane.left_col = static_cast<uint16_t>(
+      base::U16(rec.data, kPaneLeftColOffset) & kRwColIndexMask);
+  pane.active_pane = rec.data[kPaneActiveOffset];
+  if (pane.active_pane > kPaneTopLeft) {
+    return std::unexpected(Error{"PANE active pane is invalid"});
+  }
+  if (pane.x > kPaneMaxSplit || pane.y > kPaneMaxSplit) {
+    return std::unexpected(Error{"PANE split position is out of range"});
+  }
+  return pane;
+}
+
+// Scl ([MS-XLS] §2.4.247): the zoom fraction nscl/dscl as an integer percent.
+std::expected<uint16_t, Error> ParseScl(const Record& rec) {
+  if (rec.data.size() < kSclSize) {
+    return std::unexpected(Error{"SCL record too short"});
+  }
+  const int32_t numerator = base::S16(rec.data, 0);
+  const int32_t denominator = base::S16(rec.data, 2);
+  if (numerator <= 0 || denominator <= 0) {
+    return std::unexpected(Error{"SCL zoom fraction is not positive"});
+  }
+  const int64_t scaled = static_cast<int64_t>(numerator) * 100;
+  const int64_t percent = (scaled + denominator / 2) / denominator;
+  if (percent < kSclMinZoom || percent > kSclMaxZoom) {
+    return std::unexpected(Error{"SCL zoom is outside 10-400%"});
+  }
+  return static_cast<uint16_t>(percent);
+}
+
+// Setup ([MS-XLS] §2.4.257). fNoPls makes paper size, scale and orientation
+// undefined; fNoOrient forces portrait. numHdr/numFtr are the header and
+// footer margins the pageMargins element needs.
+std::expected<void, Error> ParseSetup(const Record& rec,
+                                      model::SheetProps& props) {
+  if (rec.data.size() < kSetupSize) {
+    return std::unexpected(Error{"SETUP record too short"});
+  }
+  const uint16_t flags = base::U16(rec.data, kSetupFlagsOffset);
+  const bool no_printer = (flags & kSetupNoPrinterFlag) != 0;
+  const bool no_orient = (flags & kSetupNoOrientFlag) != 0;
+
+  model::PageSetup setup;
+  if (no_orient) {
+    setup.orientation = model::PageSetup::Orientation::kPortrait;
+  } else if (!no_printer) {
+    setup.orientation = (flags & kSetupPortraitFlag) != 0
+                            ? model::PageSetup::Orientation::kPortrait
+                            : model::PageSetup::Orientation::kLandscape;
+  }
+  if (!no_printer) {
+    const uint16_t paper_size = base::U16(rec.data, kSetupPaperOffset);
+    if (paper_size != 0) {
+      setup.paper_size = paper_size;
+      setup.paper_size_set = true;
+    }
+    const uint16_t scale = base::U16(rec.data, kSetupScaleOffset);
+    if (scale != 0) {
+      if (scale < kSetupMinScale || scale > kSetupMaxScale) {
+        return std::unexpected(Error{"SETUP iScale is outside 10-400%"});
+      }
+      setup.scale = scale;
+      setup.scale_set = true;
+    }
+  }
+
+  const double header = ReadDouble(rec.data, kSetupHeaderMarginOffset);
+  const double footer = ReadDouble(rec.data, kSetupFooterMarginOffset);
+  if (!std::isfinite(header) || !std::isfinite(footer) || header < 0.0 ||
+      footer < 0.0 || header >= kMarginMaxInches ||
+      footer >= kMarginMaxInches) {
+    return std::unexpected(Error{"SETUP margin is out of range"});
+  }
+  props.page_setup = setup;
+  props.margins.header = header;
+  props.margins.header_set = true;
+  props.margins.footer = footer;
+  props.margins.footer_set = true;
+  return {};
+}
+
+// Header ([MS-XLS] §2.4.136) / Footer ([MS-XLS] §2.4.124): an optional
+// XLUnicodeString, so a zero-length record is a valid empty string.
+std::expected<std::string, Error> ParseHeaderFooter(const Record& rec,
+                                                    const char* name) {
+  if (rec.data.empty()) {
+    return std::string{};
+  }
+  if (rec.data.size() < kHeaderFooterCharsOffset) {
+    return std::unexpected(Error{std::string(name) + " record too short"});
+  }
+  const uint16_t cch = base::U16(rec.data, kHeaderFooterCchOffset);
+  const bool high_byte =
+      (rec.data[kHeaderFooterFlagsOffset] & kLabelHighByteFlag) != 0;
+  const size_t char_bytes =
+      high_byte ? static_cast<size_t>(cch) * 2 : static_cast<size_t>(cch);
+  if (rec.data.size() - kHeaderFooterCharsOffset < char_bytes) {
+    return std::unexpected(
+        Error{std::string(name) + " characters out of bounds"});
+  }
+  const Bytes chars = rec.data.subspan(kHeaderFooterCharsOffset, char_bytes);
+  return high_byte ? detail::Utf16BytesToUtf8(chars)
+                   : detail::Latin1ToUtf8(chars);
+}
+
+// One margin record: a single Xnum in inches, within Excel's 0..49 range.
+std::expected<double, Error> ParseMargin(const Record& rec, const char* name) {
+  if (rec.data.size() < kMarginSize) {
+    return std::unexpected(Error{std::string(name) + " record too short"});
+  }
+  const double value = ReadDouble(rec.data, 0);
+  if (!std::isfinite(value) || value < 0.0 || value >= kMarginMaxInches) {
+    return std::unexpected(Error{std::string(name) + " value is out of range"});
+  }
+  return value;
+}
+
+// VerticalPageBreaks/HorizontalPageBreaks ([MS-XLS] §2.4.343, §2.4.142).
+// `vertical` selects the cbrk limit and the error names; the Break layout
+// (id, min, max) is identical for both.
+std::expected<std::vector<model::PageBreak>, Error> ParsePageBreaks(
+    const Record& rec, bool vertical) {
+  const char* name = vertical ? "VERTICALPAGEBREAKS" : "HORIZONTALPAGEBREAKS";
+  if (rec.data.size() < kPageBreaksHeaderSize) {
+    return std::unexpected(Error{std::string(name) + " record too short"});
+  }
+  const uint16_t count = base::U16(rec.data, 0);
+  const uint16_t limit = vertical ? kVerticalBreaksMax : kHorizontalBreaksMax;
+  if (count > limit) {
+    return std::unexpected(
+        Error{std::string(name) + " break count exceeds the limit"});
+  }
+  if (rec.data.size() - kPageBreaksHeaderSize <
+      static_cast<size_t>(count) * kBreakSize) {
+    return std::unexpected(
+        Error{std::string(name) + " break array is truncated"});
+  }
+  std::vector<model::PageBreak> breaks;
+  breaks.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    const size_t at = kPageBreaksHeaderSize + i * kBreakSize;
+    model::PageBreak brk;
+    brk.id = base::U16(rec.data, at + kBreakIdOffset);
+    brk.min = base::U16(rec.data, at + kBreakMinOffset);
+    brk.max = base::U16(rec.data, at + kBreakMaxOffset);
+    if (brk.max <= brk.min) {
+      return std::unexpected(
+          Error{std::string(name) + " break range is inverted"});
+    }
+    breaks.push_back(brk);
+  }
+  return breaks;
+}
+
+// Index ([MS-XLS] §2.4.144): presence and structural validation only. The
+// rgibRw file pointers are not used for addressing; only their count is kept.
+std::expected<model::SheetIndex, Error> ParseIndex(const Record& rec) {
+  if (rec.data.size() < kIndexHeaderSize) {
+    return std::unexpected(Error{"INDEX record too short"});
+  }
+  if ((rec.data.size() - kIndexHeaderSize) % kIndexPointerSize != 0) {
+    return std::unexpected(Error{"INDEX rgibRw array is truncated"});
+  }
+  model::SheetIndex index;
+  index.row_first = base::U32(rec.data, kIndexRowFirstOffset);
+  index.row_last = base::U32(rec.data, kIndexRowLastOffset);
+  index.dbcell_count = static_cast<uint32_t>(
+      (rec.data.size() - kIndexHeaderSize) / kIndexPointerSize);
+  if (index.row_last != kIndexEmptyRow && index.row_last <= index.row_first) {
+    return std::unexpected(Error{"INDEX rwMac is not greater than rwMic"});
+  }
+  return index;
+}
+
 std::expected<void, Error> AppendCells(
     const Record& rec, std::vector<model::Cell>& cells,
     FormulaState& formula_state, const std::vector<ArrayDefinition>& arrays,
@@ -1003,6 +1290,118 @@ std::expected<void, Error> AppendSheetRecord(
       sheet.default_row_height = *height;
       return {};
     }
+    case kRecIndex: {
+      auto index = ParseIndex(rec);
+      if (!index) {
+        return std::unexpected(std::move(index.error()));
+      }
+      sheet.props.index = *index;
+      return {};
+    }
+    case kRecWindow2: {
+      auto parsed = ParseWindow2(rec, sheet.props);
+      if (!parsed) {
+        return std::unexpected(std::move(parsed.error()));
+      }
+      return {};
+    }
+    case kRecPane: {
+      auto pane = ParsePane(rec);
+      if (!pane) {
+        return std::unexpected(std::move(pane.error()));
+      }
+      sheet.props.freeze_panes = *pane;
+      return {};
+    }
+    case kRecScl: {
+      auto zoom = ParseScl(rec);
+      if (!zoom) {
+        return std::unexpected(std::move(zoom.error()));
+      }
+      sheet.props.zoom = *zoom;
+      return {};
+    }
+    case kRecSetup: {
+      auto parsed = ParseSetup(rec, sheet.props);
+      if (!parsed) {
+        return std::unexpected(std::move(parsed.error()));
+      }
+      return {};
+    }
+    case kRecHeader: {
+      auto text = ParseHeaderFooter(rec, "HEADER");
+      if (!text) {
+        return std::unexpected(std::move(text.error()));
+      }
+      sheet.props.header_footer.header = std::move(*text);
+      sheet.props.header_footer.header_set = true;
+      return {};
+    }
+    case kRecFooter: {
+      auto text = ParseHeaderFooter(rec, "FOOTER");
+      if (!text) {
+        return std::unexpected(std::move(text.error()));
+      }
+      sheet.props.header_footer.footer = std::move(*text);
+      sheet.props.header_footer.footer_set = true;
+      return {};
+    }
+    case kRecLeftMargin: {
+      auto value = ParseMargin(rec, "LEFTMARGIN");
+      if (!value) {
+        return std::unexpected(std::move(value.error()));
+      }
+      sheet.props.margins.left = *value;
+      sheet.props.margins.left_set = true;
+      return {};
+    }
+    case kRecRightMargin: {
+      auto value = ParseMargin(rec, "RIGHTMARGIN");
+      if (!value) {
+        return std::unexpected(std::move(value.error()));
+      }
+      sheet.props.margins.right = *value;
+      sheet.props.margins.right_set = true;
+      return {};
+    }
+    case kRecTopMargin: {
+      auto value = ParseMargin(rec, "TOPMARGIN");
+      if (!value) {
+        return std::unexpected(std::move(value.error()));
+      }
+      sheet.props.margins.top = *value;
+      sheet.props.margins.top_set = true;
+      return {};
+    }
+    case kRecBottomMargin: {
+      auto value = ParseMargin(rec, "BOTTOMMARGIN");
+      if (!value) {
+        return std::unexpected(std::move(value.error()));
+      }
+      sheet.props.margins.bottom = *value;
+      sheet.props.margins.bottom_set = true;
+      return {};
+    }
+    case kRecVerticalPageBreaks: {
+      auto breaks = ParsePageBreaks(rec, true);
+      if (!breaks) {
+        return std::unexpected(std::move(breaks.error()));
+      }
+      sheet.props.col_breaks = std::move(*breaks);
+      return {};
+    }
+    case kRecHorizontalPageBreaks: {
+      auto breaks = ParsePageBreaks(rec, false);
+      if (!breaks) {
+        return std::unexpected(std::move(breaks.error()));
+      }
+      sheet.props.row_breaks = std::move(*breaks);
+      return {};
+    }
+    case kRecGuts:
+      // Outline gutter sizes have no SpreadsheetML counterpart; registered
+      // as skipped in docs/KNOWN-SIMPLIFICATIONS.md.
+      return {};
     default:
       return AppendCells(rec, sheet.cells, formula_state, arrays,
                          sheet.warnings);

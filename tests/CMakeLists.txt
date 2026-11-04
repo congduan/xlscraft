@@ -89,4 +89,10 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m4_globals_test)
+
+  add_executable(m4_sheet_test m4_sheet_test.cc)
+  target_link_libraries(m4_sheet_test
+                        PRIVATE xlscraft_xls xlscraft_xlsx miniz
+                                GTest::gtest_main)
+  gtest_discover_tests(m4_sheet_test)
 endif()

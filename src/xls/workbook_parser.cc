@@ -14,8 +14,10 @@
 
 #include "xls/workbook_parser.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <optional>
 #include <string>
@@ -273,6 +275,114 @@ std::expected<void, Error> ReadSstChain(RecordStream& records, Record first,
   return {};
 }
 
+// CalcCount/CalcMode/CalcPrecision/CalcRefMode/CalcDelta/CalcIter
+// ([MS-XLS] §2.4.31-36) belong to the workbook globals. This focused pass
+// reads them without touching the main globals walk; a stream without any of
+// the records leaves Workbook::calc unset, so no <calcPr> is written.
+std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
+    Bytes stream) {
+  RecordStream records(stream);
+  model::CalcSettings calc;
+  bool found = false;
+  for (;;) {
+    auto next = records.Next();
+    if (!next) {
+      return std::unexpected(std::move(next.error()));
+    }
+    if (!next->has_value()) {
+      break;
+    }
+    const Record& rec = **next;
+    if (rec.id == kRecEof) {
+      break;  // end of the globals substream
+    }
+    switch (rec.id) {
+      case kRecCalcCount: {
+        if (rec.data.size() < 2) {
+          return std::unexpected(Error{"CALCCOUNT record too short"});
+        }
+        calc.iterations = base::U16(rec.data, 0);
+        calc.iterations_set = true;
+        found = true;
+        break;
+      }
+      case kRecCalcMode: {
+        if (rec.data.size() < 2) {
+          return std::unexpected(Error{"CALCMODE record too short"});
+        }
+        const uint16_t mode = base::U16(rec.data, 0);
+        if (mode != 0 && mode != 1 && mode != 0xFFFF) {
+          return std::unexpected(Error{"CALCMODE value is invalid"});
+        }
+        calc.mode = mode;
+        calc.mode_set = true;
+        found = true;
+        break;
+      }
+      case kRecCalcPrecision: {
+        if (rec.data.size() < 2) {
+          return std::unexpected(Error{"CALCPRECISION record too short"});
+        }
+        const uint16_t value = base::U16(rec.data, 0);
+        if (value > 1) {
+          return std::unexpected(Error{"CALCPRECISION value is not 0 or 1"});
+        }
+        calc.full_precision = value != 0;
+        calc.precision_set = true;
+        found = true;
+        break;
+      }
+      case kRecCalcRefMode: {
+        if (rec.data.size() < 2) {
+          return std::unexpected(Error{"CALCREFMODE record too short"});
+        }
+        const uint16_t value = base::U16(rec.data, 0);
+        if (value > 1) {
+          return std::unexpected(Error{"CALCREFMODE value is not 0 or 1"});
+        }
+        calc.a1_mode = value != 0;
+        calc.ref_mode_set = true;
+        found = true;
+        break;
+      }
+      case kRecCalcDelta: {
+        if (rec.data.size() < 8) {
+          return std::unexpected(Error{"CALCDELTA record too short"});
+        }
+        const uint64_t bits = base::U64(rec.data, 0);
+        double delta = 0.0;
+        std::memcpy(&delta, &bits, sizeof(delta));
+        if (!std::isfinite(delta) || delta < 0.0) {
+          return std::unexpected(Error{"CALCDELTA value is out of range"});
+        }
+        calc.delta = delta;
+        calc.delta_set = true;
+        found = true;
+        break;
+      }
+      case kRecCalcIter: {
+        if (rec.data.size() < 2) {
+          return std::unexpected(Error{"CALCITER record too short"});
+        }
+        const uint16_t value = base::U16(rec.data, 0);
+        if (value > 1) {
+          return std::unexpected(Error{"CALCITER value is not 0 or 1"});
+        }
+        calc.iterate = value != 0;
+        calc.iterate_set = true;
+        found = true;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  if (!found) {
+    return std::optional<model::CalcSettings>{};
+  }
+  return std::optional<model::CalcSettings>{std::move(calc)};
+}
+
 }  // namespace
 
 std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
@@ -472,6 +582,11 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
   if (!workbook) {
     return workbook;
   }
+  auto calc = ParseCalcSettings(stream);
+  if (!calc) {
+    return std::unexpected(std::move(calc.error()));
+  }
+  workbook->calc = std::move(*calc);
   for (auto& sheet : workbook->sheets) {
     if (!model::IsWritable(sheet.type)) {
       continue;
@@ -535,6 +650,7 @@ std::expected<model::Workbook, Error> ParseWorkbook(Bytes stream) {
     sheet.warnings = std::move(data->warnings);
     sheet.default_col_width = data->default_col_width;
     sheet.default_row_height = data->default_row_height;
+    sheet.props = std::move(data->props);
   }
   return workbook;
 }

@@ -412,6 +412,27 @@ std::string FormatPoints(uint16_t twips) {
   return std::format("{}", static_cast<double>(twips) / 20.0);
 }
 
+// Margin and calculation values are stored as doubles; the shortest
+// round-trip text is what Excel itself writes.
+std::string FormatDecimal(double value) {
+  return std::format("{}", value);
+}
+
+// PaneType ([MS-XLS] §2.5.190): 0 bottomRight, 1 topRight, 2 bottomLeft,
+// 3 topLeft. ST_Pane uses the same names in camel case.
+std::string_view PaneName(uint8_t active_pane) {
+  switch (active_pane) {
+    case 1:
+      return "topRight";
+    case 2:
+      return "bottomLeft";
+    case 3:
+      return "topLeft";
+    default:
+      return "bottomRight";
+  }
+}
+
 // coldx is in 1/256th of a character width ([MS-XLS] §2.4.53). That width
 // already includes the 5-pixel cell padding: it is computed in Excel as
 // visible_chars * MDW + 5 pixels, stored, and SpreadsheetML <width> carries
@@ -420,6 +441,170 @@ std::string FormatPoints(uint16_t twips) {
 std::string FormatColumnWidth(uint16_t width_256) {
   const double chars = static_cast<double>(width_256) / 256.0;
   return std::format("{:.{}f}", chars, kColumnWidthDecimals);
+}
+
+// <sheetViews> from WINDOW2/Pane/Scl ([MS-XLS] §2.4.346, §2.4.189, §2.4.247).
+// The element appears only when the stream carried view information, so a
+// workbook without those records keeps the M1 package shape.
+void AppendSheetViews(pugi::xml_node root, const model::SheetProps& props) {
+  if (!props.window2_seen && !props.zoom.has_value() &&
+      !props.freeze_panes.has_value()) {
+    return;
+  }
+  pugi::xml_node views = root.append_child("sheetViews");
+  pugi::xml_node view = views.append_child("sheetView");
+  Attr(view, "workbookViewId", "0");
+  if (!props.show_gridlines) {
+    Attr(view, "showGridLines", "0");
+  }
+  if (!props.show_rowcol) {
+    Attr(view, "showRowColHeaders", "0");
+  }
+  if (props.zoom.has_value()) {
+    Attr(view, "zoomScale", std::to_string(*props.zoom));
+  }
+  if (!props.freeze_panes.has_value()) {
+    return;
+  }
+  const model::FreezePanes& pane = *props.freeze_panes;
+  pugi::xml_node node = view.append_child("pane");
+  if (pane.x != 0) {
+    Attr(node, "xSplit", std::to_string(pane.x));
+  }
+  if (pane.y != 0) {
+    Attr(node, "ySplit", std::to_string(pane.y));
+  }
+  Attr(node, "topLeftCell",
+       ColumnName(pane.left_col) + std::to_string(pane.top_row + 1));
+  Attr(node, "activePane", PaneName(pane.active_pane));
+  if (props.frozen) {
+    // fFrozenNoSplit = 1 is Excel's normal freeze (no split bars).
+    Attr(node, "state", props.frozen_no_split ? "frozen" : "frozenSplit");
+  } else {
+    Attr(node, "state", "split");
+  }
+}
+
+// <rowBreaks>/<colBreaks> from HorizontalPageBreaks/VerticalPageBreaks
+// ([MS-XLS] §2.4.142, §2.4.343). `id`/`min`/`max` map one-to-one.
+void AppendBreaks(pugi::xml_node root, const char* element,
+                  const std::vector<model::PageBreak>& breaks) {
+  pugi::xml_node node = root.append_child(element);
+  const std::string count = std::to_string(breaks.size());
+  Attr(node, "count", count);
+  Attr(node, "manualBreakCount", count);
+  for (const model::PageBreak& brk : breaks) {
+    pugi::xml_node child = node.append_child("brk");
+    Attr(child, "id", std::to_string(brk.id));
+    Attr(child, "max", std::to_string(brk.max));
+    Attr(child, "min", std::to_string(brk.min));
+    Attr(child, "man", "1");
+  }
+}
+
+// <pageMargins>, <pageSetup>, <headerFooter> and the break lists, in the
+// ECMA-376 §18.3.1 element sequence. Each element is emitted only for a
+// record that was present.
+void AppendPageLayout(pugi::xml_node root, const model::SheetProps& props) {
+  const model::PageMargins& margins = props.margins;
+  if (margins.left_set || margins.right_set || margins.top_set ||
+      margins.bottom_set || margins.header_set || margins.footer_set) {
+    pugi::xml_node node = root.append_child("pageMargins");
+    if (margins.left_set) {
+      Attr(node, "left", FormatDecimal(margins.left));
+    }
+    if (margins.right_set) {
+      Attr(node, "right", FormatDecimal(margins.right));
+    }
+    if (margins.top_set) {
+      Attr(node, "top", FormatDecimal(margins.top));
+    }
+    if (margins.bottom_set) {
+      Attr(node, "bottom", FormatDecimal(margins.bottom));
+    }
+    if (margins.header_set) {
+      Attr(node, "header", FormatDecimal(margins.header));
+    }
+    if (margins.footer_set) {
+      Attr(node, "footer", FormatDecimal(margins.footer));
+    }
+  }
+
+  if (props.page_setup.has_value()) {
+    const model::PageSetup& setup = *props.page_setup;
+    const bool has_orientation =
+        setup.orientation != model::PageSetup::Orientation::kDefault;
+    if (setup.paper_size_set || setup.scale_set || has_orientation) {
+      pugi::xml_node node = root.append_child("pageSetup");
+      if (setup.paper_size_set) {
+        Attr(node, "paperSize", std::to_string(setup.paper_size));
+      }
+      if (setup.scale_set) {
+        Attr(node, "scale", std::to_string(setup.scale));
+      }
+      if (has_orientation) {
+        Attr(node, "orientation",
+             setup.orientation == model::PageSetup::Orientation::kPortrait
+                 ? "portrait"
+                 : "landscape");
+      }
+    }
+  }
+
+  const model::HeaderFooter& header_footer = props.header_footer;
+  if (header_footer.header_set || header_footer.footer_set) {
+    pugi::xml_node node = root.append_child("headerFooter");
+    if (!header_footer.header.empty()) {
+      pugi::xml_node header = node.append_child("oddHeader");
+      header.text().set(XmlSafe(header_footer.header).c_str());
+    }
+    if (!header_footer.footer.empty()) {
+      pugi::xml_node footer = node.append_child("oddFooter");
+      footer.text().set(XmlSafe(header_footer.footer).c_str());
+    }
+  }
+
+  if (!props.row_breaks.empty()) {
+    AppendBreaks(root, "rowBreaks", props.row_breaks);
+  }
+  if (!props.col_breaks.empty()) {
+    AppendBreaks(root, "colBreaks", props.col_breaks);
+  }
+}
+
+// <calcPr> from the Calc* records ([MS-XLS] §2.4.31-36). Attribute values
+// follow ECMA-376 §18.2.1: calcMode auto/manual/autoNoTable, refMode
+// A1/R1C1, iterate and fullPrecision as booleans.
+void AppendCalcPr(pugi::xml_node root, const model::CalcSettings& calc) {
+  pugi::xml_node node = root.append_child("calcPr");
+  if (calc.mode_set) {
+    switch (calc.mode) {
+      case 0:
+        Attr(node, "calcMode", "manual");
+        break;
+      case 0xFFFF:
+        Attr(node, "calcMode", "autoNoTable");
+        break;
+      default:
+        Attr(node, "calcMode", "auto");
+        break;
+    }
+  }
+  if (calc.ref_mode_set) {
+    Attr(node, "refMode", calc.a1_mode ? "A1" : "R1C1");
+  }
+  if (calc.iterate_set) {
+    Attr(node, "iterate", calc.iterate ? "1" : "0");
+  }
+  if (calc.iterations_set) {
+    Attr(node, "iterateCount", std::to_string(calc.iterations));
+  }
+  if (calc.delta_set) {
+    Attr(node, "iterateDelta", FormatDecimal(calc.delta));
+  }
+  if (calc.precision_set) {
+    Attr(node, "fullPrecision", calc.full_precision ? "1" : "0");
+  }
 }
 
 void AppendFont(pugi::xml_node fonts, const model::Font& font) {
@@ -680,7 +865,8 @@ std::string RootRelsXml() {
 }
 
 std::string WorkbookXml(const model::Workbook& workbook,
-                        const std::vector<const model::SheetEntry*>& sheets) {
+                        const std::vector<const model::SheetEntry*>& sheets,
+                        const std::optional<model::CalcSettings>& calc) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("workbook");
   Attr(root, "xmlns", kSpreadsheetmlNamespace);
@@ -754,6 +940,10 @@ std::string WorkbookXml(const model::Workbook& workbook,
       node.text().set(text.c_str());
     }
   }
+  // calcPr follows sheets in the ECMA-376 workbook element sequence.
+  if (calc.has_value()) {
+    AppendCalcPr(root, *calc);
+  }
   return Serialize(document);
 }
 
@@ -826,6 +1016,9 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("worksheet");
   Attr(root, "xmlns", kSpreadsheetmlNamespace);
+
+  // <sheetViews> precedes <sheetFormatPr> in the worksheet element sequence.
+  AppendSheetViews(root, sheet.props);
 
   // ECMA-376 §18.3.1.87 makes defaultRowHeight required, so the element is
   // emitted only when a DefaultRowHeight record supplied one. DefColWidth
@@ -991,6 +1184,10 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       Attr(node, "ref", MergeReference(merge));
     }
   }
+
+  // pageMargins/pageSetup/headerFooter and the break lists follow mergeCells
+  // in the ECMA-376 worksheet sequence (§18.3.1).
+  AppendPageLayout(root, sheet.props);
   return Serialize(document);
 }
 
@@ -1051,7 +1248,8 @@ std::expected<std::vector<uint8_t>, Error> Write(
   parts.push_back(
       {"[Content_Types].xml", ContentTypesXml(sheets.size(), has_styles)});
   parts.push_back({"_rels/.rels", RootRelsXml()});
-  parts.push_back({"xl/workbook.xml", WorkbookXml(workbook, sheets)});
+  parts.push_back(
+      {"xl/workbook.xml", WorkbookXml(workbook, sheets, workbook.calc)});
   parts.push_back({"xl/_rels/workbook.xml.rels",
                    WorkbookRelsXml(sheets.size(), has_styles)});
   for (size_t i = 0; i < sheets.size(); ++i) {

@@ -41,6 +41,7 @@ struct SheetData {
   std::vector<std::string> warnings;
   std::optional<uint16_t> default_col_width;
   std::optional<model::DefaultRowHeight> default_row_height;
+  model::SheetProps props;
 };
 
 // Decodes the worksheet substream starting at `offset`, a BoundSheet8

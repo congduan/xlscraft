@@ -391,6 +391,182 @@ inline Bytes MergeCellsPayload(
   return payload;
 }
 
+// Little-endian IEEE 754 double (Xnum, [MS-XLS] §2.5.342).
+inline void PutDouble(Bytes& out, double value) {
+  uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  Put64(out, bits);
+}
+
+// CalcCount ([MS-XLS] §2.4.31): cIterations.
+inline Bytes CalcCountPayload(uint16_t iterations) {
+  Bytes payload;
+  Put16(payload, iterations);
+  return payload;
+}
+
+// CalcMode ([MS-XLS] §2.4.32): 0 manual, 1 automatic, 0xFFFF automatic
+// except tables.
+inline Bytes CalcModePayload(uint16_t mode) {
+  Bytes payload;
+  Put16(payload, mode);
+  return payload;
+}
+
+// CalcPrecision ([MS-XLS] §2.4.33): fFullPrecision.
+inline Bytes CalcPrecisionPayload(uint16_t full_precision) {
+  Bytes payload;
+  Put16(payload, full_precision);
+  return payload;
+}
+
+// CalcRefMode ([MS-XLS] §2.4.34): fA1Mode (1 = A1, 0 = R1C1).
+inline Bytes CalcRefModePayload(uint16_t a1_mode) {
+  Bytes payload;
+  Put16(payload, a1_mode);
+  return payload;
+}
+
+// CalcDelta ([MS-XLS] §2.4.35): num (Xnum).
+inline Bytes CalcDeltaPayload(double delta) {
+  Bytes payload;
+  PutDouble(payload, delta);
+  return payload;
+}
+
+// CalcIter ([MS-XLS] §2.4.36): fIter.
+inline Bytes CalcIterPayload(uint16_t iterate) {
+  Bytes payload;
+  Put16(payload, iterate);
+  return payload;
+}
+
+// Window2 ([MS-XLS] §2.4.346): grbit, rwTop, colLeft, icvHdr, reserved2,
+// wScaleSLV, wScaleNormal, unused, reserved3 (18 bytes).
+inline Bytes Window2Payload(uint16_t grbit, uint16_t rw_top = 0,
+                            uint16_t col_left = 0, uint16_t scale_normal = 0) {
+  Bytes payload;
+  Put16(payload, grbit);
+  Put16(payload, rw_top);
+  Put16(payload, col_left);
+  Put16(payload, 0x0040);  // icvHdr
+  Put16(payload, 0);       // reserved2
+  Put16(payload, 0);       // wScaleSLV
+  Put16(payload, scale_normal);
+  Put16(payload, 0);  // unused
+  Put16(payload, 0);  // reserved3
+  return payload;
+}
+
+// Pane ([MS-XLS] §2.4.189): x, y, rwTop, colLeft, pnnAcct, reserved.
+inline Bytes PanePayload(uint16_t x, uint16_t y, uint16_t top_row,
+                         uint16_t left_col, uint8_t active_pane = 0) {
+  Bytes payload;
+  Put16(payload, x);
+  Put16(payload, y);
+  Put16(payload, top_row);
+  Put16(payload, left_col);
+  payload.push_back(active_pane);
+  payload.push_back(0x00);
+  return payload;
+}
+
+// Scl ([MS-XLS] §2.4.247): nscl / dscl gives the zoom fraction.
+inline Bytes SclPayload(uint16_t numerator, uint16_t denominator) {
+  Bytes payload;
+  Put16(payload, numerator);
+  Put16(payload, denominator);
+  return payload;
+}
+
+// Setup ([MS-XLS] §2.4.257): 34 bytes. grbit bits used by tests:
+// fPortrait = 0x0002, fNoPls = 0x0004, fNoOrient = 0x0040.
+inline Bytes SetupPayload(uint16_t paper_size, uint16_t scale,
+                          uint16_t grbit = 0x0002, double header_margin = 0.5,
+                          double footer_margin = 0.5) {
+  Bytes payload;
+  Put16(payload, paper_size);  // iPaperSize
+  Put16(payload, scale);       // iScale
+  Put16(payload, 1);           // iPageStart
+  Put16(payload, 1);           // iFitWidth
+  Put16(payload, 1);           // iFitHeight
+  Put16(payload, grbit);
+  Put16(payload, 0x0015);  // iRes
+  Put16(payload, 0);       // iVRes
+  PutDouble(payload, header_margin);
+  PutDouble(payload, footer_margin);
+  Put16(payload, 1);  // iCopies
+  return payload;
+}
+
+// Header ([MS-XLS] §2.4.136) / Footer ([MS-XLS] §2.4.124) compressed text.
+inline Bytes HeaderFooterPayload(std::string_view text) {
+  Bytes payload;
+  Put16(payload, static_cast<uint16_t>(text.size()));
+  payload.push_back(0x00);
+  payload.insert(payload.end(), text.begin(), text.end());
+  return payload;
+}
+
+// Header/Footer with a UTF-16 (fHighByte = 1) string.
+inline Bytes HeaderFooterPayload(std::u16string_view text) {
+  Bytes payload;
+  Put16(payload, static_cast<uint16_t>(text.size()));
+  payload.push_back(0x01);
+  for (const char16_t c : text) {
+    Put16(payload, static_cast<uint16_t>(c));
+  }
+  return payload;
+}
+
+// LeftMargin/RightMargin/TopMargin/BottomMargin ([MS-XLS] §2.4.165, .226,
+// .339, .26): a single Xnum in inches.
+inline Bytes MarginPayload(double inches) {
+  Bytes payload;
+  PutDouble(payload, inches);
+  return payload;
+}
+
+// HorizontalPageBreaks ([MS-XLS] §2.4.142) / VerticalPageBreaks (§2.4.343):
+// cbrk (2), then one {id, min, max} triple per break. `breaks` entries are
+// {id, min, max}; the binary structure order is id, min, max.
+inline Bytes PageBreaksPayload(
+    const std::vector<std::array<uint16_t, 3>>& breaks) {
+  Bytes payload;
+  Put16(payload, static_cast<uint16_t>(breaks.size()));
+  for (const std::array<uint16_t, 3>& brk : breaks) {
+    Put16(payload, brk[0]);  // id / row / col
+    Put16(payload, brk[1]);  // min / colStart / rowStart
+    Put16(payload, brk[2]);  // max / colEnd / rowEnd
+  }
+  return payload;
+}
+
+// Index ([MS-XLS] §2.4.144): reserved (4), rwMic (4), rwMac (4), ibXF (4),
+// then one FilePointer (4) per DBCell record.
+inline Bytes IndexPayload(uint32_t row_first, uint32_t row_last,
+                          const std::vector<uint32_t>& dbcell_positions) {
+  Bytes payload;
+  Put32(payload, 0);  // reserved
+  Put32(payload, row_first);
+  Put32(payload, row_last);
+  Put32(payload, 0x0100);  // ibXF: DefColWidth file position
+  for (const uint32_t position : dbcell_positions) {
+    Put32(payload, position);
+  }
+  return payload;
+}
+
+// Guts ([MS-XLS] §2.4.135): outline levels and gutter sizes; the converter
+// registers it as skipped.
+inline Bytes GutsPayload() {
+  Bytes payload;
+  for (int i = 0; i < 8; ++i) {
+    Put16(payload, 0);
+  }
+  return payload;
+}
+
 // SST payload with compressed strings; counts equal the number of strings.
 inline Bytes Sst(std::initializer_list<std::string_view> strings) {
   Bytes payload;
