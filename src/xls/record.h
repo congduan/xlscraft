@@ -31,6 +31,14 @@ struct Error {
   std::string message;
 };
 
+// Appends the failing record's stream position to a corruption message so a
+// hex dump of the input can be aligned with it.
+inline Error ErrorAt(std::string message, size_t offset) {
+  message += " at offset ";
+  message += std::to_string(offset);
+  return Error{std::move(message)};
+}
+
 // The fixed prefix of every BIFF8 record ([MS-XLS] §2.1.4): type, payload
 // size and payload view. `data` aliases the caller's stream buffer.
 inline constexpr size_t kRecordHeaderSize = 4;
@@ -38,6 +46,10 @@ inline constexpr size_t kRecordHeaderSize = 4;
 struct Record {
   uint16_t id;
   uint16_t size;
+  // Offset of the record header within the byte range the RecordStream was
+  // constructed on. Corruption messages carry it so a hex dump of the input
+  // can be aligned with the failing record.
+  size_t offset;
   base::Bytes data;
 };
 
@@ -46,14 +58,20 @@ struct Record {
 // buffer must outlive the stream.
 class RecordStream {
  public:
-  explicit RecordStream(base::Bytes bytes) : bytes_(bytes) {}
+  // `base` is the stream position of `bytes[0]`; it shifts every offset this
+  // class reports. ParseSheet uses it so its errors show positions in the
+  // whole Workbook stream, not inside the subspan it hands over.
+  explicit RecordStream(base::Bytes bytes, size_t base = 0)
+      : bytes_(bytes), base_(base) {}
 
-  // Returns the next record; nullopt at end of stream; an Error when the
-  // header is truncated or the declared payload runs past the end.
+  // Returns the next record; nullopt at end of stream; an Error (carrying the
+  // record's stream offset) when the header is truncated or the declared
+  // payload runs past the end.
   std::expected<std::optional<Record>, Error> Next();
 
  private:
   base::Bytes bytes_;
+  size_t base_ = 0;
   size_t pos_ = 0;
 };
 

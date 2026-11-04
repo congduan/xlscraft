@@ -618,7 +618,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
     switch (rec.id) {
       case kRecCodepage: {
         if (rec.data.size() < 2) {
-          return std::unexpected(Error{"CODEPAGE record too short"});
+          return std::unexpected(
+              ErrorAt("CODEPAGE record too short", rec.offset));
         }
         workbook.codepage = base::U16(rec.data, 0);
         workbook.codepage_name =
@@ -628,14 +629,15 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecBoundSheet: {
         auto sheet = ParseBoundSheet(rec);
         if (!sheet) {
-          return std::unexpected(std::move(sheet.error()));
+          return std::unexpected(
+              ErrorAt(std::move(sheet.error().message), rec.offset));
         }
         workbook.sheets.push_back(std::move(*sheet));
         break;
       }
       case kRecSst: {
         if (has_sst) {
-          return std::unexpected(Error{"duplicate SST record"});
+          return std::unexpected(ErrorAt("duplicate SST record", rec.offset));
         }
         has_sst = true;
         auto read = ReadSstChain(records, rec, pending, workbook);
@@ -646,11 +648,12 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       }
       case kRecFont: {
         if (workbook.styles.fonts.size() >= kMaxFontRecords) {
-          return std::unexpected(Error{"too many FONT records"});
+          return std::unexpected(ErrorAt("too many FONT records", rec.offset));
         }
         auto font = ParseFont(rec);
         if (!font) {
-          return std::unexpected(std::move(font.error()));
+          return std::unexpected(
+              ErrorAt(std::move(font.error().message), rec.offset));
         }
         workbook.styles.fonts.push_back(std::move(*font));
         break;
@@ -658,18 +661,20 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecFormat: {
         auto format = ParseFormat(rec);
         if (!format) {
-          return std::unexpected(std::move(format.error()));
+          return std::unexpected(
+              ErrorAt(std::move(format.error().message), rec.offset));
         }
         workbook.styles.number_formats.push_back(std::move(*format));
         break;
       }
       case kRecXf: {
         if (workbook.styles.xfs.size() >= kMaxXfRecords) {
-          return std::unexpected(Error{"too many XF records"});
+          return std::unexpected(ErrorAt("too many XF records", rec.offset));
         }
         auto xf = ParseXf(rec, workbook.diagnostics);
         if (!xf) {
-          return std::unexpected(std::move(xf.error()));
+          return std::unexpected(
+              ErrorAt(std::move(xf.error().message), rec.offset));
         }
         workbook.styles.xfs.push_back(*xf);
         break;
@@ -677,7 +682,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecWindow1: {
         auto window = detail::ParseWindow1(rec);
         if (!window) {
-          return std::unexpected(std::move(window.error()));
+          return std::unexpected(
+              ErrorAt(std::move(window.error().message), rec.offset));
         }
         workbook.windows.push_back(*window);
         break;
@@ -685,7 +691,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecDate1904: {
         auto date1904 = detail::ParseDate1904(rec);
         if (!date1904) {
-          return std::unexpected(std::move(date1904.error()));
+          return std::unexpected(
+              ErrorAt(std::move(date1904.error().message), rec.offset));
         }
         workbook.date1904 = *date1904;
         break;
@@ -693,7 +700,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecLbl: {
         auto name = detail::ParseLbl(rec);
         if (!name) {
-          return std::unexpected(std::move(name.error()));
+          return std::unexpected(
+              ErrorAt(std::move(name.error().message), rec.offset));
         }
         if (*name) {
           workbook.defined_names.push_back(std::move(**name));
@@ -705,7 +713,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecStyle: {
         auto style = detail::ParseStyle(rec);
         if (!style) {
-          return std::unexpected(std::move(style.error()));
+          return std::unexpected(
+              ErrorAt(std::move(style.error().message), rec.offset));
         }
         workbook.styles.named_styles.push_back(std::move(*style));
         break;
@@ -713,7 +722,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecPalette: {
         auto palette = detail::ParsePalette(rec);
         if (!palette) {
-          return std::unexpected(std::move(palette.error()));
+          return std::unexpected(
+              ErrorAt(std::move(palette.error().message), rec.offset));
         }
         workbook.palette = std::move(*palette);
         break;
@@ -721,7 +731,8 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
       case kRecFnGroupCount: {
         auto count = detail::ParseBuiltInFnGroupCount(rec);
         if (!count) {
-          return std::unexpected(std::move(count.error()));
+          return std::unexpected(
+              ErrorAt(std::move(count.error().message), rec.offset));
         }
         workbook.builtin_fn_group_count = *count;
         break;

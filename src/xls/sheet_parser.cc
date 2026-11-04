@@ -545,7 +545,8 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
     const std::vector<ArrayDefinition>& arrays, WarningLog& warnings) {
   auto cell = ReadCellHeader(rec.data, kFormulaHeaderSize, "FORMULA");
   if (!cell) {
-    return std::unexpected(std::move(cell.error()));
+    return std::unexpected(
+        ErrorAt(std::move(cell.error().message), rec.offset));
   }
   auto formula = ParseFormula(rec.data, {});
   if (!formula) {
@@ -1259,7 +1260,8 @@ std::expected<void, Error> AppendCells(
     case kRecLabelSst: {
       auto cell = ParseLabelSst(rec);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       cells.push_back(std::move(*cell));
       return {};
@@ -1267,7 +1269,8 @@ std::expected<void, Error> AppendCells(
     case kRecLabel: {
       auto cell = ParseLabel(rec);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       cells.push_back(std::move(*cell));
       return {};
@@ -1275,7 +1278,8 @@ std::expected<void, Error> AppendCells(
     case kRecBlank: {
       auto cell = ParseBlank(rec);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       cells.push_back(std::move(*cell));
       return {};
@@ -1283,7 +1287,8 @@ std::expected<void, Error> AppendCells(
     case kRecNumber: {
       auto cell = ParseNumber(rec);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       DegradeNonFiniteNumber(&*cell, "NUMBER", warnings);
       cells.push_back(std::move(*cell));
@@ -1292,7 +1297,8 @@ std::expected<void, Error> AppendCells(
     case kRecRk: {
       auto cell = ParseRk(rec);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       DegradeNonFiniteNumber(&*cell, "RK", warnings);
       cells.push_back(std::move(*cell));
@@ -1301,7 +1307,8 @@ std::expected<void, Error> AppendCells(
     case kRecMulRk: {
       auto batch = ParseMulRk(rec);
       if (!batch) {
-        return std::unexpected(std::move(batch.error()));
+        return std::unexpected(
+            ErrorAt(std::move(batch.error().message), rec.offset));
       }
       for (model::Cell& cell : *batch) {
         DegradeNonFiniteNumber(&cell, "MULRK", warnings);
@@ -1313,7 +1320,8 @@ std::expected<void, Error> AppendCells(
     case kRecMulBlank: {
       auto batch = ParseMulBlank(rec);
       if (!batch) {
-        return std::unexpected(std::move(batch.error()));
+        return std::unexpected(
+            ErrorAt(std::move(batch.error().message), rec.offset));
       }
       cells.insert(cells.end(), std::make_move_iterator(batch->begin()),
                    std::make_move_iterator(batch->end()));
@@ -1322,7 +1330,8 @@ std::expected<void, Error> AppendCells(
     case kRecBoolErr: {
       auto cell = ParseBoolErr(rec);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       cells.push_back(std::move(*cell));
       return {};
@@ -1330,7 +1339,8 @@ std::expected<void, Error> AppendCells(
     case kRecFormula: {
       auto cell = ParseFormulaCell(rec, formula_state, arrays, warnings);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       // A shared/array member that already found its definition yields a
       // cell; one still waiting stays parked in the formula state.
@@ -1342,7 +1352,8 @@ std::expected<void, Error> AppendCells(
     case kRecString: {
       auto cell = CompleteStringFormula(rec, formula_state, warnings);
       if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+        return std::unexpected(
+            ErrorAt(std::move(cell.error().message), rec.offset));
       }
       if (cell->has_value()) {
         cells.push_back(std::move(**cell));
@@ -1353,7 +1364,8 @@ std::expected<void, Error> AppendCells(
       auto appended =
           AppendSharedFmla(rec, formula_state, arrays, cells, warnings);
       if (!appended) {
-        return std::unexpected(std::move(appended.error()));
+        return std::unexpected(
+            ErrorAt(std::move(appended.error().message), rec.offset));
       }
       return {};
     }
@@ -1374,7 +1386,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecArray: {
       auto array = ParseArray(rec);
       if (!array) {
-        return std::unexpected(std::move(array.error()));
+        return std::unexpected(
+            ErrorAt(std::move(array.error().message), rec.offset));
       }
       if (!array->has_value()) {
         warnings.Add(
@@ -1391,7 +1404,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecColInfo: {
       auto column = ParseColInfo(rec);
       if (!column) {
-        return std::unexpected(std::move(column.error()));
+        return std::unexpected(
+            ErrorAt(std::move(column.error().message), rec.offset));
       }
       if (!column->has_value()) {
         const uint16_t first = base::U16(rec.data, kColInfoFirstOffset);
@@ -1407,7 +1421,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecRow: {
       auto row = ParseRow(rec);
       if (!row) {
-        return std::unexpected(std::move(row.error()));
+        return std::unexpected(
+            ErrorAt(std::move(row.error().message), rec.offset));
       }
       sheet.rows.push_back(*row);
       return {};
@@ -1418,7 +1433,8 @@ std::expected<void, Error> AppendSheetRecord(
       }
       auto width = ParseDefColWidth(rec);
       if (!width) {
-        return std::unexpected(std::move(width.error()));
+        return std::unexpected(
+            ErrorAt(std::move(width.error().message), rec.offset));
       }
       sheet.default_col_width = *width;
       return {};
@@ -1426,7 +1442,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecMergeCells: {
       auto ranges = ParseMergeCells(rec);
       if (!ranges) {
-        return std::unexpected(std::move(ranges.error()));
+        return std::unexpected(
+            ErrorAt(std::move(ranges.error().message), rec.offset));
       }
       sheet.merges.insert(sheet.merges.end(),
                           std::make_move_iterator(ranges->begin()),
@@ -1439,7 +1456,8 @@ std::expected<void, Error> AppendSheetRecord(
       }
       auto height = ParseDefaultRowHeight(rec);
       if (!height) {
-        return std::unexpected(std::move(height.error()));
+        return std::unexpected(
+            ErrorAt(std::move(height.error().message), rec.offset));
       }
       sheet.default_row_height = *height;
       return {};
@@ -1447,7 +1465,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecIndex: {
       auto index = ParseIndex(rec);
       if (!index) {
-        return std::unexpected(std::move(index.error()));
+        return std::unexpected(
+            ErrorAt(std::move(index.error().message), rec.offset));
       }
       sheet.props.index = *index;
       return {};
@@ -1455,14 +1474,16 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecWindow2: {
       auto parsed = ParseWindow2(rec, sheet.props);
       if (!parsed) {
-        return std::unexpected(std::move(parsed.error()));
+        return std::unexpected(
+            ErrorAt(std::move(parsed.error().message), rec.offset));
       }
       return {};
     }
     case kRecPane: {
       auto pane = ParsePane(rec);
       if (!pane) {
-        return std::unexpected(std::move(pane.error()));
+        return std::unexpected(
+            ErrorAt(std::move(pane.error().message), rec.offset));
       }
       sheet.props.freeze_panes = *pane;
       return {};
@@ -1470,7 +1491,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecScl: {
       auto zoom = ParseScl(rec);
       if (!zoom) {
-        return std::unexpected(std::move(zoom.error()));
+        return std::unexpected(
+            ErrorAt(std::move(zoom.error().message), rec.offset));
       }
       sheet.props.zoom = *zoom;
       return {};
@@ -1478,14 +1500,16 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecSetup: {
       auto parsed = ParseSetup(rec, sheet.props);
       if (!parsed) {
-        return std::unexpected(std::move(parsed.error()));
+        return std::unexpected(
+            ErrorAt(std::move(parsed.error().message), rec.offset));
       }
       return {};
     }
     case kRecHeader: {
       auto text = ParseHeaderFooter(rec, "HEADER");
       if (!text) {
-        return std::unexpected(std::move(text.error()));
+        return std::unexpected(
+            ErrorAt(std::move(text.error().message), rec.offset));
       }
       sheet.props.header_footer.header = std::move(*text);
       sheet.props.header_footer.header_set = true;
@@ -1494,7 +1518,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecFooter: {
       auto text = ParseHeaderFooter(rec, "FOOTER");
       if (!text) {
-        return std::unexpected(std::move(text.error()));
+        return std::unexpected(
+            ErrorAt(std::move(text.error().message), rec.offset));
       }
       sheet.props.header_footer.footer = std::move(*text);
       sheet.props.header_footer.footer_set = true;
@@ -1503,7 +1528,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecLeftMargin: {
       auto value = ParseMargin(rec, "LEFTMARGIN");
       if (!value) {
-        return std::unexpected(std::move(value.error()));
+        return std::unexpected(
+            ErrorAt(std::move(value.error().message), rec.offset));
       }
       sheet.props.margins.left = *value;
       sheet.props.margins.left_set = true;
@@ -1512,7 +1538,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecRightMargin: {
       auto value = ParseMargin(rec, "RIGHTMARGIN");
       if (!value) {
-        return std::unexpected(std::move(value.error()));
+        return std::unexpected(
+            ErrorAt(std::move(value.error().message), rec.offset));
       }
       sheet.props.margins.right = *value;
       sheet.props.margins.right_set = true;
@@ -1521,7 +1548,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecTopMargin: {
       auto value = ParseMargin(rec, "TOPMARGIN");
       if (!value) {
-        return std::unexpected(std::move(value.error()));
+        return std::unexpected(
+            ErrorAt(std::move(value.error().message), rec.offset));
       }
       sheet.props.margins.top = *value;
       sheet.props.margins.top_set = true;
@@ -1530,7 +1558,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecBottomMargin: {
       auto value = ParseMargin(rec, "BOTTOMMARGIN");
       if (!value) {
-        return std::unexpected(std::move(value.error()));
+        return std::unexpected(
+            ErrorAt(std::move(value.error().message), rec.offset));
       }
       sheet.props.margins.bottom = *value;
       sheet.props.margins.bottom_set = true;
@@ -1539,7 +1568,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecVerticalPageBreaks: {
       auto breaks = ParsePageBreaks(rec, true);
       if (!breaks) {
-        return std::unexpected(std::move(breaks.error()));
+        return std::unexpected(
+            ErrorAt(std::move(breaks.error().message), rec.offset));
       }
       sheet.props.col_breaks = std::move(*breaks);
       return {};
@@ -1547,7 +1577,8 @@ std::expected<void, Error> AppendSheetRecord(
     case kRecHorizontalPageBreaks: {
       auto breaks = ParsePageBreaks(rec, false);
       if (!breaks) {
-        return std::unexpected(std::move(breaks.error()));
+        return std::unexpected(
+            ErrorAt(std::move(breaks.error().message), rec.offset));
       }
       sheet.props.row_breaks = std::move(*breaks);
       return {};
@@ -1567,7 +1598,7 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
   if (offset > stream.size() || stream.size() - offset < kRecordHeaderSize) {
     return std::unexpected(Error{"sheet substream offset is out of bounds"});
   }
-  RecordStream records(stream.subspan(offset));
+  RecordStream records(stream.subspan(offset), offset);
   auto first = records.Next();
   if (!first) {
     return std::unexpected(std::move(first.error()));
@@ -1620,7 +1651,8 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
     auto appended =
         AppendSheetRecord(rec, sheet, formula_state, arrays, warnings);
     if (!appended) {
-      return std::unexpected(std::move(appended.error()));
+      return std::unexpected(
+          ErrorAt(std::move(appended.error().message), rec.offset));
     }
   }
   // Members whose definition never arrived (missing SHRFMLA, or a ptgExp
