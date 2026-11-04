@@ -816,6 +816,14 @@ void AppendFont(pugi::xml_node fonts, const model::Font& font,
     pugi::xml_node name = node.append_child("name");
     Attr(name, "val", XmlSafe(font.name));
   }
+  if (font.family != 0) {
+    pugi::xml_node family = node.append_child("family");
+    Attr(family, "val", std::to_string(font.family));
+  }
+  if (font.charset != 0) {
+    pugi::xml_node charset = node.append_child("charset");
+    Attr(charset, "val", std::to_string(font.charset));
+  }
 }
 
 struct FillKey {
@@ -917,7 +925,21 @@ void AppendBorder(pugi::xml_node borders, const BorderKey& key,
 }
 
 // xl/styles.xml carries custom number formats, fonts, fills, borders and the
-// XF table. M4 batch A added named styles and palette overrides.
+// XF table. M4 batch A added named styles and palette overrides; batch B
+// splits the combined XF table into cellStyleXfs/cellXfs and exposes the
+// combined-index -> cellXfs-index remap the worksheet writer needs.
+std::vector<uint16_t> CellXfRemap(const model::Workbook& workbook) {
+  const std::vector<model::Xf>& xf_list = workbook.styles.xfs;
+  std::vector<uint16_t> remap(xf_list.size(), 0);
+  uint16_t next = 0;
+  for (size_t i = 0; i < xf_list.size(); ++i) {
+    if (!xf_list[i].is_style) {
+      remap[i] = next++;
+    }
+  }
+  return remap;
+}
+
 std::string StylesXml(const model::Workbook& workbook) {
   pugi::xml_document document;
   pugi::xml_node root = document.append_child("styleSheet");
@@ -1022,29 +1044,64 @@ std::string StylesXml(const model::Workbook& workbook) {
   }
 
   pugi::xml_node style_xfs = root.append_child("cellStyleXfs");
-  Attr(style_xfs, "count", "1");
-  pugi::xml_node style_xf = style_xfs.append_child("xf");
-  Attr(style_xf, "numFmtId", "0");
-  Attr(style_xf, "fontId", "0");
-  Attr(style_xf, "fillId", "0");
-  Attr(style_xf, "borderId", "0");
-
-  // One cellXf per XF record, in record order, so the BIFF8 ixfe is also the
-  // SpreadsheetML `s` index. cellXfs must hold at least one entry.
+  // Style XFs (grbit.fStyle = 1) move from the combined XF table into
+  // cellStyleXfs so a named style can reference real formatting. With no
+  // style XF in the stream, cellStyleXfs keeps the mandatory Normal entry.
+  size_t style_xf_count = 0;
+  for (const model::Xf& xf : xf_list) {
+    if (xf.is_style) {
+      ++style_xf_count;
+    }
+  }
+  // The cellXfs-relative index each combined index maps to; a style XF gets
+  // the cellStyleXfs-relative index it lands at (style XFs are rare, so a
+  // linear scan keeps this allocation-free).
+  std::vector<uint16_t> xf_remap(xf_list.size(), 0);
+  Attr(style_xfs, "count", std::to_string(std::max<size_t>(style_xf_count, 1)));
+  if (style_xf_count == 0) {
+    pugi::xml_node style_xf = style_xfs.append_child("xf");
+    Attr(style_xf, "numFmtId", "0");
+    Attr(style_xf, "fontId", "0");
+    Attr(style_xf, "fillId", "0");
+    Attr(style_xf, "borderId", "0");
+  } else {
+    uint16_t next = 0;
+    for (size_t i = 0; i < xf_list.size(); ++i) {
+      if (!xf_list[i].is_style) {
+        continue;
+      }
+      xf_remap[i] = next++;
+      AppendCellXf(style_xfs, xf_list[i], fill_ids[i], border_ids[i]);
+    }
+  }
+  // One cellXf per cell XF record, in record order. Style XFs leave the
+  // table, so cell `s`/<col style>/<row s> indexes are remapped through
+  // CellXfRemap to keep pointing at the same formatting ([MS-XLS] §2.5.168
+  // ixfe indexes the combined table; SpreadsheetML `s` indexes cellXfs).
+  const std::vector<uint16_t> cell_remap = CellXfRemap(workbook);
   pugi::xml_node cell_xfs = root.append_child("cellXfs");
-  Attr(cell_xfs, "count", std::to_string(std::max<size_t>(xf_list.size(), 1)));
-  if (xf_list.empty()) {
+  uint16_t cell_xf_count = 0;
+  for (const model::Xf& xf : xf_list) {
+    if (!xf.is_style) {
+      ++cell_xf_count;
+    }
+  }
+  Attr(cell_xfs, "count", std::to_string(std::max<size_t>(cell_xf_count, 1)));
+  if (cell_xf_count == 0) {
     AppendCellXf(cell_xfs, model::Xf{}, 0, 0);
   } else {
     for (size_t i = 0; i < xf_list.size(); ++i) {
+      if (xf_list[i].is_style) {
+        continue;
+      }
       AppendCellXf(cell_xfs, xf_list[i], fill_ids[i], border_ids[i]);
     }
   }
 
-  // Named styles from STYLE records. A STYLE record names a cell style but
-  // does not add an XF to cellStyleXfs (which holds the single implicit
-  // Normal XF here), so every name maps to xfId 0: the names survive, while
-  // the formatting reference collapses to Normal (KNOWN-SIMPLIFICATIONS).
+  // Named styles from STYLE records. With style XFs in the stream, each
+  // name's ixfe points into the combined XF table and maps to the
+  // cellStyleXfs-relative index through xf_remap; without them every name
+  // maps to xfId 0 (the implicit Normal XF).
   std::vector<const model::NamedStyle*> named;
   for (const model::NamedStyle& candidate : workbook.styles.named_styles) {
     if (candidate.name.empty() || candidate.name == "Normal") {
@@ -1068,7 +1125,9 @@ std::string StylesXml(const model::Workbook& workbook) {
   for (const model::NamedStyle* named_style : named) {
     pugi::xml_node node = cell_styles.append_child("cellStyle");
     Attr(node, "name", XmlSafe(named_style->name));
-    Attr(node, "xfId", "0");
+    const uint16_t ixfe = named_style->xf_index;
+    Attr(node, "xfId",
+         std::to_string(ixfe < xf_remap.size() ? xf_remap[ixfe] : 0));
   }
 
   // PALETTE overrides indexed colours 8..63. SpreadsheetML's indexedColors
@@ -1268,8 +1327,9 @@ std::string SharedStringsXml(const model::Workbook& workbook) {
   return Serialize(document);
 }
 
-std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
-                                               const model::SheetEntry& sheet) {
+std::expected<std::string, Error> WorksheetXml(
+    const model::Workbook& workbook, const model::SheetEntry& sheet,
+    const std::vector<uint16_t>& xf_remap) {
   std::vector<const model::Cell*> cells;
   cells.reserve(sheet.cells.size());
   for (const model::Cell& cell : sheet.cells) {
@@ -1328,7 +1388,9 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       Attr(node, "max", std::to_string(column.last + 1));
       Attr(node, "width", FormatColumnWidth(column.width_256));
       if (has_xfs && column.xf_index != 0) {
-        Attr(node, "style", std::to_string(column.xf_index));
+        const uint16_t style =
+            column.xf_index < xf_remap.size() ? xf_remap[column.xf_index] : 0;
+        Attr(node, "style", std::to_string(style));
         Attr(node, "customFormat", "1");
       }
       if (column.hidden) {
@@ -1341,9 +1403,8 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
   }
 
   pugi::xml_node data = root.append_child("sheetData");
-  // When a styles part exists the cellXfs table is exactly the XF collection,
-  // so the raw ixfe is the `s` index. Cells keep no `s` attribute when the
-  // workbook has no styles at all.
+  // Cells keep no `s` attribute when the workbook has no styles at all;
+  // with styles, every ixfe is remapped through xf_remap (see Write()).
 
   // Rows that carry cells and rows that carry geometry both need an element.
   std::vector<uint32_t> row_numbers;
@@ -1393,7 +1454,9 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       row = data.append_child("row");
       Attr(row, "r", std::to_string(row_index + 1));
       if (row_format) {
-        Attr(row, "s", std::to_string(info->xf_index));
+        const uint16_t style =
+            info->xf_index < xf_remap.size() ? xf_remap[info->xf_index] : 0;
+        Attr(row, "s", std::to_string(style));
         Attr(row, "customFormat", "1");
       }
       if (row_styled) {
@@ -1433,7 +1496,9 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       pugi::xml_node node = ensure_row().append_child("c");
       Attr(node, "r", CellReference(cell));
       if (has_xfs) {
-        Attr(node, "s", std::to_string(cell.xf_index));
+        const uint16_t style =
+            cell.xf_index < xf_remap.size() ? xf_remap[cell.xf_index] : 0;
+        Attr(node, "s", std::to_string(style));
       }
       if (!*rendered) {
         continue;  // Styled blank: no t and no value child.
@@ -1535,6 +1600,9 @@ std::expected<std::vector<uint8_t>, Error> Write(
     return std::unexpected(std::move(merged.error()));
   }
   const bool has_styles = HasStyles(workbook);
+  // The combined-index -> cellXfs-index remap the split XF tables produce;
+  // worksheets apply it to every `s`/`style` attribute.
+  const std::vector<uint16_t> xf_remap = CellXfRemap(workbook);
 
   std::vector<Part> parts;
   parts.push_back(
@@ -1545,7 +1613,7 @@ std::expected<std::vector<uint8_t>, Error> Write(
   parts.push_back({"xl/_rels/workbook.xml.rels",
                    WorkbookRelsXml(sheets.size(), has_styles)});
   for (size_t i = 0; i < sheets.size(); ++i) {
-    auto xml = WorksheetXml(workbook, *sheets[i]);
+    auto xml = WorksheetXml(workbook, *sheets[i], xf_remap);
     if (!xml) {
       return std::unexpected(std::move(xml.error()));
     }

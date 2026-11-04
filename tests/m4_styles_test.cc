@@ -19,7 +19,9 @@
 #include <utility>
 #include <vector>
 
+#include "cfb/cfb_reader.h"
 #include "model/workbook.h"
+#include "tests/cfb_test_util.h"
 #include "tests/xls_test_util.h"
 #include "tests/xlsx_test_util.h"
 #include "xls/record_codes.h"
@@ -31,13 +33,31 @@ namespace {
 
 using test::BuildWorkbook;
 using test::Bytes;
+using test::ColInfoPayload;
 using test::FontPayload;
 using test::NumberCell;
 using test::Put16;
 using test::Put32;
 using test::Rec;
 using test::SheetWithRecords;
+using test::XfPayload;
 using xlsx::test::Part;
+
+// FONT record byte offsets for bFamily/bCharSet ([MS-XLS] §2.4.146): dyHeight,
+// grbit, icv, bls, sss, uls, then the two bytes under test.
+inline constexpr size_t kFontFamilyOffset = 11;
+inline constexpr size_t kFontCharsetOffset = 12;
+
+// STYLE ([MS-XLS] §2.4.269) with a user-defined name: ixfe field word, then
+// the compressed (fHighByte = 0) name string.
+Bytes StyleUserPayload(std::string_view name, uint16_t xf_index) {
+  Bytes payload;
+  Put16(payload, xf_index);
+  Put16(payload, static_cast<uint16_t>(name.size()));
+  payload.push_back(0x00);  // fHighByte = 0
+  payload.insert(payload.end(), name.begin(), name.end());
+  return payload;
+}
 
 // XF ([MS-XLS] §2.4.173) with the full 14-byte CellXF body ([MS-XLS]
 // §2.5.20). `border_word` carries the four 4-bit line styles plus
@@ -732,6 +752,175 @@ TEST(M4StylesTest, DiagonalBorderRoundTripsThroughParserAndWriter) {
                         "rgb=\"FFFFFF00\"/></diagonal></border>"),
             std::string::npos)
       << styles;
+}
+
+// SplitsStyleAndCellXfs: a globals stream with one fStyle=1 XF (the implicit
+// Normal), two cell XFs and two STYLE records pointing at style XF indexes.
+// The writer must emit <cellStyleXfs> from the style XFs and <cellXfs> from
+// the cell XFs, and <cellStyle xfId> must use the real style-XF index.
+TEST(M4StylesTest, SplitsStyleAndCellXfs) {
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0, true, 0x0FFF));    // style XF, index 0
+  Rec(globals, kRecXf, XfPayload(0, 164, true, 0x0FFF));  // style XF, index 1
+  Rec(globals, kRecXf, XfPayload(0, 0));                  // cell XF, index 2
+  Rec(globals, kRecXf, XfPayload(0, 164));                // cell XF, index 3
+  Rec(globals, kRecStyle, StyleUserPayload("Fancy", 0));
+  // A STYLE ixfe indexes the style-XF table ([MS-XLS] §2.5.163 grbit), so
+  // "Comma" points at the second style XF.
+  Rec(globals, kRecStyle, StyleUserPayload("Comma", 1));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::string styles = StylesXmlOf(*workbook);
+
+  // cellStyleXfs holds exactly the style XFs (2 entries), written with the
+  // full XF attribute set like the cellXfs entries.
+  EXPECT_NE(styles.find("<cellStyleXfs count=\"2\"><xf numFmtId=\"0\" "
+                        "fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" "
+                        "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
+                        "</xf><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" "
+                        "borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" "
+                        "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
+                        "</xf></cellStyleXfs>"),
+            std::string::npos)
+      << styles;
+  // cellXfs holds exactly the cell XFs (2 entries), skipping the style XFs.
+  EXPECT_NE(
+      styles.find("<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" "
+                  "fillId=\"0\" borderId=\"0\" xfId=\"0\" "
+                  "applyAlignment=\"1\"><alignment vertical=\"top\"/></xf>"
+                  "<xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" "
+                  "borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" "
+                  "applyAlignment=\"1\"><alignment vertical=\"top\"/>"
+                  "</xf></cellXfs>"),
+      std::string::npos)
+      << styles;
+  // The named style carries its real style-XF index, not a collapsed 0.
+  EXPECT_NE(styles.find("<cellStyle name=\"Fancy\" xfId=\"0\"/>"),
+            std::string::npos)
+      << styles;
+  EXPECT_NE(styles.find("<cellStyle name=\"Comma\" xfId=\"1\"/>"),
+            std::string::npos)
+      << styles;
+}
+
+// StyleXfIndexSurvives: a cell's ixfe indexes the combined XF collection, but
+// the SpreadsheetML `s` attribute must land on the cell_xfs-relative index of
+// the same XF.
+TEST(M4StylesTest, StyleXfIndexSurvives) {
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0, true, 0x0FFF));  // style XF, index 0
+  Rec(globals, kRecXf, XfPayload(0, 0));                // cell XF, index 1
+  Rec(globals, kRecXf, XfPayload(0, 164));              // cell XF, index 2
+
+  const Bytes workbook_stream = BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecNumber, NumberCell(0, 0, 2, 3.5)}})}},
+      Bytes{}, globals);
+  cfb::test::CfbBuilder builder;
+  builder.AddStream("Workbook", workbook_stream);
+  const Bytes container = builder.Build();
+  auto reader = cfb::CfbReader::Open(container);
+  ASSERT_TRUE(reader.has_value()) << reader.error().message;
+  auto stream = reader->ReadStream("Workbook");
+  ASSERT_TRUE(stream.has_value()) << stream.error().message;
+  auto workbook = ParseWorkbook(*stream);
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+
+  // The parser keeps the combined-table ixfe verbatim.
+  ASSERT_EQ(workbook->sheets[0].cells[0].xf_index, 2);
+  // The writer remaps: the style XF before it leaves cellXfs, so the combined
+  // index 2 becomes cellXfs index 1.
+  auto package = xlsx::Write(*workbook);
+  ASSERT_TRUE(package.has_value()) << package.error().message;
+  const std::string sheet = Part(*package, "xl/worksheets/sheet1.xml");
+  EXPECT_NE(sheet.find("<c r=\"A1\" s=\"1\"><v>3.5</v></c>"), std::string::npos)
+      << sheet;
+}
+
+// WritesFontCharsetAndFamily: FONT carries bFamily and bCharSet; the writer
+// emits <family> and <charset> only when they are non-zero.
+TEST(M4StylesTest, WritesFontCharsetAndFamily) {
+  model::Workbook workbook;
+  model::SheetEntry sheet;
+  sheet.name = "S";
+  model::Cell cell;
+  cell.value = model::Number{1.0};
+  cell.xf_index = 1;
+  sheet.cells.push_back(cell);
+  workbook.sheets.push_back(std::move(sheet));
+
+  model::Font plain;
+  plain.height_twips = 200;
+  plain.name = "Arial";
+  workbook.styles.fonts.push_back(plain);
+
+  model::Font cjk;
+  cjk.height_twips = 240;
+  cjk.name = "SimSun";
+  cjk.family = 2;     // ST_FontFamily roman
+  cjk.charset = 134;  // GB2312
+  workbook.styles.fonts.push_back(cjk);
+
+  workbook.styles.xfs.push_back(model::Xf{});
+  model::Xf xf;
+  xf.font_index = 1;
+  workbook.styles.xfs.push_back(xf);
+
+  const std::string styles = StylesXmlOf(workbook);
+  EXPECT_NE(styles.find("<charset val=\"134\"/>"), std::string::npos) << styles;
+  EXPECT_NE(styles.find("<family val=\"2\"/>"), std::string::npos) << styles;
+  // Fonts without family/charset must not carry the elements.
+  EXPECT_EQ(styles.find("<family val=\"0\"/>"), std::string::npos) << styles;
+  EXPECT_EQ(styles.find("<charset val=\"0\"/>"), std::string::npos) << styles;
+}
+
+// FontCharsetFamilyRoundTripsThroughParserAndWriter: FONT record bytes reach
+// <family> and <charset> through the parser.
+TEST(M4StylesTest, FontCharsetFamilyRoundTripsThroughParserAndWriter) {
+  Bytes globals;
+  Bytes font = FontPayload("SimSun");
+  font[kFontFamilyOffset] = 2;     // bFamily
+  font[kFontCharsetOffset] = 134;  // bCharSet (GB2312)
+  Rec(globals, kRecFont, font);
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, 0, 0, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.fonts.size(), 1u);
+  EXPECT_EQ(workbook->styles.fonts[0].charset, 134);
+  EXPECT_EQ(workbook->styles.fonts[0].family, 2);
+
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<charset val=\"134\"/>"), std::string::npos) << styles;
+  EXPECT_NE(styles.find("<family val=\"2\"/>"), std::string::npos) << styles;
+}
+
+// ColInfoXfMustPointAtCellXf: regression guard that the writer-side split does
+// not relax the parser's rule that a non-zero ColInfo.ixfe references a cell
+// XF (fStyle = 0), never a style XF.
+TEST(M4StylesTest, ColInfoXfMustPointAtCellXf) {
+  Bytes globals;
+  Rec(globals, kRecXf, XfPayload(0, 0));        // cell XF, index 0
+  Rec(globals, kRecXf, XfPayload(0, 0, true));  // style XF, index 1
+  const Bytes workbook_stream = BuildWorkbook(
+      {{"S", 0x0000,
+        SheetWithRecords({{kRecColInfo, ColInfoPayload(0, 0, 2560, 1)}})}},
+      Bytes{}, globals);
+  cfb::test::CfbBuilder builder;
+  builder.AddStream("Workbook", workbook_stream);
+  const Bytes container = builder.Build();
+  auto reader = cfb::CfbReader::Open(container);
+  ASSERT_TRUE(reader.has_value()) << reader.error().message;
+  auto stream = reader->ReadStream("Workbook");
+  ASSERT_TRUE(stream.has_value()) << stream.error().message;
+  auto workbook = ParseWorkbook(*stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("COLINFO ixfe references a style XF"),
+            std::string::npos)
+      << workbook.error().message;
 }
 
 }  // namespace

@@ -316,8 +316,10 @@ TEST(M2XlsxTest, ConvertsBlankWorkbookEndToEnd) {
   ASSERT_TRUE(package.has_value()) << package.error().message;
 
   const std::string sheet = Part(*package, "xl/worksheets/sheet1.xml");
-  EXPECT_NE(sheet.find("<sheetData><row r=\"1\"><c r=\"B1\" s=\"1\"/></row>"
-                       "<row r=\"2\"><c r=\"A2\" s=\"1\"/></row></sheetData>"),
+  // The only cell XF sits at combined index 1 (index 0 is the style XF), so
+  // after the split it is cellXfs index 0.
+  EXPECT_NE(sheet.find("<sheetData><row r=\"1\"><c r=\"B1\" s=\"0\"/></row>"
+                       "<row r=\"2\"><c r=\"A2\" s=\"0\"/></row></sheetData>"),
             std::string::npos)
       << sheet;
 }
@@ -540,15 +542,17 @@ TEST(M2XlsxTest, ConvertsStyledWorkbookEndToEnd) {
   auto package = Write(*workbook);
   ASSERT_TRUE(package.has_value()) << package.error().message;
 
+  // The only cell XF sits at combined index 1, so the split leaves it at
+  // cellXfs index 0.
   const std::string sheet = Part(*package, "xl/worksheets/sheet1.xml");
-  EXPECT_NE(sheet.find("<c r=\"A1\" s=\"1\"><v>3.5</v></c>"), std::string::npos)
+  EXPECT_NE(sheet.find("<c r=\"A1\" s=\"0\"><v>3.5</v></c>"), std::string::npos)
       << sheet;
 
   const std::string styles = Part(*package, "xl/styles.xml");
   EXPECT_NE(styles.find("<numFmt numFmtId=\"164\" formatCode=\"0.00\"/>"),
             std::string::npos)
       << styles;
-  EXPECT_NE(styles.find("<cellXfs count=\"2\">"), std::string::npos) << styles;
+  EXPECT_NE(styles.find("<cellXfs count=\"1\">"), std::string::npos) << styles;
   EXPECT_NE(styles.find("numFmtId=\"164\""), std::string::npos) << styles;
 }
 

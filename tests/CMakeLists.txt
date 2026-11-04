@@ -97,9 +97,9 @@ if(XLSCRAFT_BUILD_TESTS)
                                 GTest::gtest_main)
   gtest_discover_tests(m4_sheet_test)
 
-  add_executable(m4_styles_test m4_styles_test.cc)
+  add_executable(m4_styles_test m4_styles_test.cc cfb_test_util.cc)
   target_link_libraries(m4_styles_test
-                        PRIVATE xlscraft_xls xlscraft_xlsx miniz
+                        PRIVATE xlscraft_cfb xlscraft_xls xlscraft_xlsx miniz
                                 GTest::gtest_main)
   gtest_discover_tests(m4_styles_test)
 
