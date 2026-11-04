@@ -288,14 +288,16 @@ with a visible placeholder.
 
 **Plan:** extend the function table from the corpus instead.
 
-### Cached string/bool/error results are not rendered into <c>
+### Cached string/bool/error results beyond the mapped tables fail loudly
 
-FORMULA grbit cache bits distinguish number/string/bool/error results, but
-the writer emits only `<f>` plus a numeric `<v>`; a string-cached formula
-keeps its cached text in the IR (`FormulaText::string_value`) without
-writing `t="str"`/`<v>` pairs.
-
-**Plan:** M3 follow-up batch with end-to-end corpus assertion.
+FORMULA grbit cache bits distinguish number/string/bool/error results, and
+all four kinds reach the sheet XML as `<c t>` + `<f>`/`<v>` pairs
+(`tests/m3_xlsx_test.cc`): string caches write `t="str"`, bool caches
+`t="b"`, error caches `t="e"` with the [MS-XLS] §2.5.10 error text. A bool
+cache encodes its value in the cached double (non-zero = TRUE); an error
+cache carries the BErr code as the integer part of the cached double. An
+error-cache code outside the §2.5.10 table fails the conversion instead of
+writing a wrong `<v>`.
 
 ### A ptgExp member with no completing record is dropped silently
 
