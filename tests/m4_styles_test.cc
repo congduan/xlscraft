@@ -627,6 +627,24 @@ TEST(M4StylesTest, DiagonalWithoutStyleIsNotApplied) {
   EXPECT_FALSE(workbook->styles.xfs[0].border.applied);
 }
 
+TEST(M4StylesTest, DiagonalWithoutDirectionIsNotApplied) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // dgDiag = 1 with grbitDiag = 0: [MS-XLS] defines grbitDiag 0 as no
+  // diagonal border, so nothing renders despite the style surviving.
+  const uint32_t fill_word = (13u << 14) | (1u << 21);
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, 0, 0, fill_word, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const model::XfBorder& border = workbook->styles.xfs[0].border;
+  EXPECT_EQ(border.diag_style, 1);
+  EXPECT_FALSE(border.diag_up);
+  EXPECT_FALSE(border.diag_down);
+  EXPECT_FALSE(border.applied);
+}
+
 TEST(M4StylesTest, WritesDiagonalBorder) {
   const std::string down = StylesXmlOf(WorkbookWithXf([] {
     model::Xf xf;
@@ -648,13 +666,42 @@ TEST(M4StylesTest, WritesDiagonalBorder) {
                         "rgb=\"FFFFFF00\"/></diagonal></border>"),
             std::string::npos)
       << up_xml;
-
   model::Xf both;
   both.border = model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 8, true, true, true};
   const std::string both_xml = StylesXmlOf(WorkbookWithXf(both));
   EXPECT_NE(both_xml.find("<border diagonalUp=\"1\" diagonalDown=\"1\">"),
             std::string::npos)
       << both_xml;
+}
+
+TEST(M4StylesTest, DeduplicatesBordersOnlyAcrossAllDiagonalFields) {
+  model::Workbook workbook = WorkbookWithXf(model::Xf{});
+  model::Xf with_diag;
+  with_diag.border =
+      model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 8, false, true, true};
+  workbook.styles.xfs.push_back(with_diag);
+  // Same diagonal everywhere: dedup to one extra border.
+  workbook.styles.xfs.push_back(with_diag);
+  // Different direction: a distinct border entry.
+  model::Xf flipped = with_diag;
+  flipped.border =
+      model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 8, true, false, true};
+  workbook.styles.xfs.push_back(flipped);
+  // Different diag colour: a distinct border entry.
+  model::Xf recolored = with_diag;
+  recolored.border =
+      model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 13, false, true, true};
+  workbook.styles.xfs.push_back(recolored);
+
+  const std::string styles = StylesXmlOf(workbook);
+  EXPECT_NE(styles.find("<borders count=\"4\">"), std::string::npos) << styles;
+  const size_t first = styles.find("borderId=\"1\"");
+  ASSERT_NE(first, std::string::npos) << styles;
+  EXPECT_NE(styles.find("borderId=\"1\"", first + 1), std::string::npos)
+      << styles;
+  EXPECT_NE(styles.find("borderId=\"2\""), std::string::npos) << styles;
+  EXPECT_NE(styles.find("borderId=\"3\""), std::string::npos) << styles;
+  EXPECT_EQ(styles.find("borderId=\"4\""), std::string::npos) << styles;
 }
 
 TEST(M4StylesTest, DiagonalBorderRoundTripsThroughParserAndWriter) {
