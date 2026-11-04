@@ -1315,7 +1315,11 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     }
   }
 
-  // <cols> must precede <sheetData> in the worksheet element sequence.
+  // <cols> must precede <sheetData> in the worksheet element sequence. When
+  // the workbook has a styles part, a non-zero ColInfo.ixfe maps to <col
+  // style> + customFormat="1" (ECMA-376 §18.3.1.13): the style applies to
+  // cells in the column that carry no explicit format.
+  const bool has_xfs = !workbook.styles.xfs.empty();
   if (!sheet.columns.empty()) {
     pugi::xml_node cols = root.append_child("cols");
     for (const model::ColumnInfo& column : sheet.columns) {
@@ -1323,6 +1327,10 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       Attr(node, "min", std::to_string(column.first + 1));
       Attr(node, "max", std::to_string(column.last + 1));
       Attr(node, "width", FormatColumnWidth(column.width_256));
+      if (has_xfs && column.xf_index != 0) {
+        Attr(node, "style", std::to_string(column.xf_index));
+        Attr(node, "customFormat", "1");
+      }
       if (column.hidden) {
         Attr(node, "hidden", "1");
       }
@@ -1336,7 +1344,6 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
   // When a styles part exists the cellXfs table is exactly the XF collection,
   // so the raw ixfe is the `s` index. Cells keep no `s` attribute when the
   // workbook has no styles at all.
-  const bool has_xfs = !workbook.styles.xfs.empty();
 
   // Rows that carry cells and rows that carry geometry both need an element.
   std::vector<uint32_t> row_numbers;
@@ -1367,9 +1374,14 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
     const bool auto_height_differs =
         info != nullptr && sheet.default_row_height.has_value() &&
         info->height_twips != sheet.default_row_height->height_twips;
+    // fGhostDirty (RowInfo::formatted) gates ixfe_val ([MS-XLS] §2.4.221);
+    // ECMA-376 §18.3.1.61 writes it as <row s> + customFormat="1".
+    const bool row_format = has_xfs && info != nullptr && info->formatted &&
+                            info->xf_index != 0;
     const bool row_styled =
         info != nullptr &&
-        (info->hidden || info->custom_height || auto_height_differs);
+        (info->hidden || info->custom_height || auto_height_differs ||
+         row_format);
 
     bool row_open = false;
     pugi::xml_node row;
@@ -1381,6 +1393,10 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
       }
       row = data.append_child("row");
       Attr(row, "r", std::to_string(row_index + 1));
+      if (row_format) {
+        Attr(row, "s", std::to_string(info->xf_index));
+        Attr(row, "customFormat", "1");
+      }
       if (row_styled) {
         Attr(row, "ht", FormatPoints(info->height_twips));
         if (info->custom_height) {
