@@ -431,3 +431,81 @@ SpreadsheetML uses the same command syntax, so the text is copied into
 SpreadsheetML counterpart are not rewritten or removed.
 
 **Plan:** strip unsupported commands if a consumer rejects them.
+
+## Real-world corpus gate (2026-11-04)
+
+The first external corpus gate runs 100 Apache POI HSSF `.xls` files produced
+by Microsoft Excel (90s–2010s). Baseline: **67 converted, 33 cleanly
+rejected, 0 warnings, 0 crashes** (see REPORT.md). Every rejection below is a
+`std::expected` error; none aborts or hangs. The clusters are recorded so the
+next batch can decide what to lift, not because any single one is fatal.
+
+### Formula token coverage rejects the whole workbook
+
+A `Formula` whose RPN stream uses a token outside the M3 set makes
+`ParseWorkbook` fail, so one unsupported formula discards an otherwise
+readable workbook. 18/100 baseline files hit this: `ptgAttr` 0x19 (6),
+`ptgName` 0x23 (1), `ptgMemArea` 0x26 (1), `ptgMemFunc` 0x29 (1),
+`ptgAreaErr` 0x2B (1), `ptgArea3d` 0x3B (1), array-class binary operators
+0x43 (2), class-tagged `ptgSheet` 0x5A (1), reserved 0x60 (2), and bare
+`ptgExp` 0x01 (2). The parser also only accepts `ptgExp` with the array-class
+bit (`0x41`); three more files carry a truncated `0x41` payload and reject.
+
+**Plan:** render the missing tokens where the A1 text is unambiguous, and
+otherwise degrade the cell to its cached value with a warning instead of
+rejecting the workbook. That single change lifts the largest cluster.
+
+### An orphan cached STRING rejects the workbook
+
+BIFF8 stores a string-valued `Formula` as `Formula` followed by `String`;
+`CompleteStringFormula` requires that pending state. Three files carry a
+`String` record with no pending formula (or across a record boundary the
+parser does not track), and the whole workbook is rejected.
+
+**Plan:** treat an orphan `String` as an inline text cell, or skip it with a
+warning.
+
+### COLINFO ranges outside the BIFF8 grid
+
+Three files declare `colFirst`/`colLast` above 255. The parser rejects such a
+`ColInfo` record (and therefore the workbook). One of them opens in
+LibreOffice but renders an empty sheet, so the range is degenerate rather than
+a legal 256-column sentinel.
+
+**Plan:** clamp/ignore the record with a warning if a real Excel-produced file
+demonstrates the sentinel.
+
+### BIFF5/7 "Book" streams are unsupported
+
+Two files have no `Workbook` stream in the CFB container (BIFF5/7 names it
+`Book`). The converter is BIFF8-only and reports `cfb: stream not found`.
+This is a scope boundary, not a parser defect.
+
+**Plan:** out of scope; a future version can detect `Book` and reject with a
+version-specific message.
+
+### Encryption is not detected before record parsing
+
+`xor-encryption-abc.xls` is XOR-obfuscated. FILEPASS is not handled yet, so
+the encrypted bytes reach the FONT parser and surface as `FONT name out of
+bounds` instead of a clear "encrypted workbook" error. Conversion correctly
+does not produce a corrupt package.
+
+**Plan:** M6 detects FILEPASS while parsing globals and rejects with a
+dedicated reason; no de-obfuscation is promised here.
+
+### Non-finite cached values reject the package
+
+One file (`49761.xls`) has a NaN/Inf cached number. SpreadsheetML has no NaN
+literal, so `FormatNumber` fails and the whole write is rejected.
+
+**Plan:** map non-finite results to `#NUM!` or skip that cell with a warning.
+
+### Malformed record payloads stay strict
+
+`FORMAT string out of bounds` (1) and `HEADER record too short` (1) come from
+records whose declared lengths exceed the payload. The parser rejects rather
+than truncating, which keeps silent corruption out of the output.
+
+**Plan:** none; keep strict unless a real Excel file proves the encoding is
+legal.
