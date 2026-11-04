@@ -123,9 +123,11 @@ Bytes FormulaRecord(uint16_t row, uint16_t col, double cached,
 
 // SHRFMLA ([MS-XLS] §2.4.260): refU (6) + reserved (1) + cUse (1) + cce (2) +
 // rgce. The refU range uses zero-based, inclusive endpoints and one-byte
-// columns; cUse counts the cells that actually use the shared formula.
+// columns. `c_use` counts the cells that actually use the shared formula; it
+// is not the area of refU, so callers pass the number of FORMULA records they
+// build the group from.
 Bytes SharedFmlaRecord(uint16_t row_first, uint16_t row_last,
-                       uint16_t col_first, uint16_t col_last,
+                       uint16_t col_first, uint16_t col_last, uint8_t c_use,
                        const Bytes& rgce) {
   Bytes payload;
   Put16(payload, row_first);
@@ -133,9 +135,7 @@ Bytes SharedFmlaRecord(uint16_t row_first, uint16_t row_last,
   payload.push_back(static_cast<uint8_t>(col_first));
   payload.push_back(static_cast<uint8_t>(col_last));
   payload.push_back(0x00);  // reserved
-  const uint32_t rows = static_cast<uint32_t>(row_last - row_first) + 1;
-  const uint32_t cols = static_cast<uint32_t>(col_last - col_first) + 1;
-  payload.push_back(static_cast<uint8_t>(rows * cols));  // cUse
+  payload.push_back(c_use);
   Put16(payload, static_cast<uint16_t>(rgce.size()));
   payload.insert(payload.end(), rgce.begin(), rgce.end());
   return payload;
@@ -165,7 +165,7 @@ Bytes RelativeShiftBody() {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 11.0, rgce));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 2, 0, 0, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 2, 0, 0, 3, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(1, 0, 12.0, ExpToken(0, 0)));
   test::Rec(body, kRecFormula, FormulaRecord(2, 0, 13.0, ExpToken(0, 0)));
   test::Rec(body, kRecEof, Bytes{});
@@ -196,7 +196,7 @@ TEST(M3SharedTest, AbsoluteHalfIsNotShifted) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(1, 1, 2.0, rgce));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 3, 1, 1, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 3, 1, 1, 2, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(3, 1, 2.0, ExpToken(1, 1)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -217,7 +217,7 @@ TEST(M3SharedTest, ShiftsBothAxesAcrossAColumnRange) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(1, 1, 1.0, rgce));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 3, 1, 2, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 3, 1, 2, 2, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(3, 2, 1.0, ExpToken(1, 1)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -238,7 +238,7 @@ TEST(M3SharedTest, RealShrFmlaLayoutResolvesOffsetReferences) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(1, 0, 45.0, ExpToken(1, 0)));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 8, 0, 0, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 8, 0, 0, 2, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(2, 0, 46.0, ExpToken(1, 0)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -265,7 +265,7 @@ TEST(M3SharedTest, RefNTokenResolvesNegativeOffsetsFromMaster) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(1, 2, 2.0, ExpToken(1, 2)));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 2, 3, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 2, 3, 2, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(2, 3, 3.0, ExpToken(1, 2)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -288,7 +288,7 @@ TEST(M3SharedTest, AreaNTokenResolvesNegativeOffsetsFromMaster) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(1, 2, 1.0, ExpToken(1, 2)));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 2, 3, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 2, 3, 2, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(2, 3, 1.0, ExpToken(1, 2)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -312,7 +312,7 @@ TEST(M3SharedTest, ShiftOutsideTheColumnGridFallsBackToCachedValue) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, ExpToken(0, 0)));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 0, 255, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 0, 255, 2, rgce));
   test::Rec(body, kRecFormula, FormulaRecord(0, 255, 9.0, ExpToken(0, 0)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -360,7 +360,7 @@ TEST(M3SharedTest, DefinitionAfterMemberStillResolves) {
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(1, 0, 5.0, ExpToken(0, 0)));
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 5.0, rgce));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, rgce));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, 2, rgce));
   test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ParseOneSheet(body);
@@ -378,7 +378,8 @@ TEST(M3SharedTest, MemberOutsideDefinitionRangeFallsBack) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(42)));
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, IntToken(42)));
+  test::Rec(body, kRecSharedFmla,
+            SharedFmlaRecord(0, 1, 0, 0, 1, IntToken(42)));
   test::Rec(body, kRecFormula, FormulaRecord(4, 0, 1.0, ExpToken(0, 0)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -400,8 +401,9 @@ TEST(M3SharedTest, BrokenDefinitionLeavesMemberWithoutFormula) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 5.0, IntToken(5)));
-  test::Rec(body, kRecSharedFmla,
-            SharedFmlaRecord(0, 1, 0, 0, Bytes{0x23, 0x01, 0x00}));  // ptgName
+  test::Rec(
+      body, kRecSharedFmla,
+      SharedFmlaRecord(0, 1, 0, 0, 2, Bytes{0x23, 0x01, 0x00}));  // ptgName
   test::Rec(body, kRecFormula, FormulaRecord(1, 0, 3.0, ExpToken(0, 0)));
   test::Rec(body, kRecEof, Bytes{});
 
@@ -423,7 +425,7 @@ TEST(M3SharedTest, BrokenDefinitionLeavesMemberWithoutFormula) {
 TEST(M3SharedTest, SharedFmlaWithoutFormulaIsError) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
-  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, IntToken(1)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, 2, IntToken(1)));
   test::Rec(body, kRecEof, Bytes{});
 
   auto sheet = ParseOneSheet(body);
@@ -435,7 +437,7 @@ TEST(M3SharedTest, SharedFmlaRgceTruncatedIsError) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(1)));
-  Bytes payload = SharedFmlaRecord(0, 1, 0, 0, IntToken(1));
+  Bytes payload = SharedFmlaRecord(0, 1, 0, 0, 2, IntToken(1));
   // cce sits after refU (6) + reserved (1) + cUse (1); claim more bytes than
   // the record holds.
   payload[8] = 0xFF;
