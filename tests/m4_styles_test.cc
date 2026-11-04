@@ -247,7 +247,8 @@ TEST(M4StylesTest, UnknownBorderStyleIsDroppedAndCounted) {
 
 TEST(M4StylesTest, WritesBorderEdges) {
   model::Xf xf;
-  xf.border = model::XfBorder{1, 2, 5, 6, 8, 9, 10, 11, true};
+  xf.border =
+      model::XfBorder{1, 2, 5, 6, 8, 9, 10, 11, 0, 0, false, false, true};
   const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
 
   EXPECT_NE(
@@ -268,7 +269,8 @@ TEST(M4StylesTest, WritesBorderEdges) {
 TEST(M4StylesTest, DeduplicatesIdenticalBorders) {
   model::Workbook workbook = WorkbookWithXf(model::Xf{});
   model::Xf edged;
-  edged.border = model::XfBorder{1, 0, 0, 0, 8, 0, 0, 0, true};
+  edged.border =
+      model::XfBorder{1, 0, 0, 0, 8, 0, 0, 0, 0, 0, false, false, true};
   workbook.styles.xfs.push_back(edged);
   workbook.styles.xfs.push_back(edged);
 
@@ -567,6 +569,116 @@ TEST(M4StylesTest, FontColorRoundTripsThroughParserAndWriter) {
   EXPECT_EQ(workbook->styles.fonts[0].color_index, 13);
   const std::string styles = StylesXmlOf(*workbook);
   EXPECT_NE(styles.find("<color rgb=\"FFFFFF00\"/>"), std::string::npos)
+      << styles;
+}
+
+TEST(M4StylesTest, ParsesXfDiagonalBorder) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // border_word: dgLeft=1, icvLeft=8, fdiagDown|fdiagUp (grbitDiag =
+  // 0xC0000000). fill_word: icvDiag=13, dgDiag=6.
+  const uint32_t border_word = 1 | (8u << 16) | 0xC0000000u;
+  const uint32_t fill_word = (13u << 14) | (6u << 21);
+  Rec(globals, kRecXf,
+      XfBody(0, 0, 0x0001, 0, 0, 0, border_word, fill_word, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  const model::XfBorder& border = workbook->styles.xfs[0].border;
+  EXPECT_EQ(border.diag_style, 6);
+  EXPECT_EQ(border.diag_color, 13);
+  EXPECT_TRUE(border.diag_down);
+  EXPECT_TRUE(border.diag_up);
+  EXPECT_TRUE(border.applied);
+}
+
+TEST(M4StylesTest, UnknownDiagonalStyleIsDroppedAndCounted) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // dgDiag = 14 is past BorderStyle 13; the style drops to 0 and nothing
+  // renders, but the unmapped value is still counted.
+  const uint32_t border_word = 0xC0000000u;
+  const uint32_t fill_word = (14u << 21);
+  Rec(globals, kRecXf,
+      XfBody(0, 0, 0x0001, 0, 0, 0, border_word, fill_word, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const model::XfBorder& border = workbook->styles.xfs[0].border;
+  EXPECT_EQ(border.diag_style, 0);
+  EXPECT_TRUE(border.diag_down);
+  EXPECT_TRUE(border.diag_up);
+  EXPECT_FALSE(border.applied);
+  EXPECT_EQ(workbook->diagnostics.unmapped_xf_values, 1u);
+}
+
+TEST(M4StylesTest, DiagonalWithoutStyleIsNotApplied) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // grbitDiag set but dgDiag = 0: nothing renders, so applied stays false.
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, 0, 0x80000000u, 0, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  EXPECT_FALSE(workbook->styles.xfs[0].border.applied);
+}
+
+TEST(M4StylesTest, WritesDiagonalBorder) {
+  const std::string down = StylesXmlOf(WorkbookWithXf([] {
+    model::Xf xf;
+    xf.border =
+        model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 8, false, true, true};
+    return xf;
+  }()));
+  EXPECT_NE(down.find("<border diagonalDown=\"1\"><left/><right/><top/>"
+                      "<bottom/><diagonal style=\"thin\"><color "
+                      "rgb=\"FF000000\"/></diagonal></border>"),
+            std::string::npos)
+      << down;
+
+  model::Xf up;
+  up.border = model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 6, 13, true, false, true};
+  const std::string up_xml = StylesXmlOf(WorkbookWithXf(up));
+  EXPECT_NE(up_xml.find("<border diagonalUp=\"1\"><left/><right/><top/>"
+                        "<bottom/><diagonal style=\"double\"><color "
+                        "rgb=\"FFFFFF00\"/></diagonal></border>"),
+            std::string::npos)
+      << up_xml;
+
+  model::Xf both;
+  both.border = model::XfBorder{0, 0, 0, 0, 0, 0, 0, 0, 1, 8, true, true, true};
+  const std::string both_xml = StylesXmlOf(WorkbookWithXf(both));
+  EXPECT_NE(both_xml.find("<border diagonalUp=\"1\" diagonalDown=\"1\">"),
+            std::string::npos)
+      << both_xml;
+}
+
+TEST(M4StylesTest, DiagonalBorderRoundTripsThroughParserAndWriter) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  const uint32_t border_word = 0x40000000;  // fdiagDown only.
+  const uint32_t fill_word = (13u << 14) | (1u << 21);
+  Rec(globals, kRecXf,
+      XfBody(0, 0, 0x0001, 0, 0, 0, border_word, fill_word, 0));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const model::XfBorder& border = workbook->styles.xfs[0].border;
+  EXPECT_EQ(border.diag_style, 1);
+  EXPECT_EQ(border.diag_color, 13);
+  EXPECT_TRUE(border.diag_down);
+  EXPECT_FALSE(border.diag_up);
+
+  const std::string styles = StylesXmlOf(*workbook);
+  EXPECT_NE(styles.find("<border diagonalDown=\"1\"><left/><right/><top/>"
+                        "<bottom/><diagonal style=\"thin\"><color "
+                        "rgb=\"FFFFFF00\"/></diagonal></border>"),
+            std::string::npos)
       << styles;
 }
 

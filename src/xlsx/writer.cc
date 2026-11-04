@@ -875,6 +875,10 @@ struct BorderKey {
   uint8_t right_color = 0;
   uint8_t top_color = 0;
   uint8_t bottom_color = 0;
+  uint8_t diag_style = 0;
+  uint8_t diag_color = 0;
+  bool diag_up = false;
+  bool diag_down = false;
   bool operator==(const BorderKey&) const = default;
   std::strong_ordering operator<=>(const BorderKey&) const = default;
 };
@@ -891,11 +895,24 @@ void AppendBorderEdge(pugi::xml_node border, const char* name, uint8_t style,
 void AppendBorder(pugi::xml_node borders, const BorderKey& key,
                   const model::Workbook& workbook) {
   pugi::xml_node border = borders.append_child("border");
+  // ECMA-376 §18.8.19: the diagonal direction attributes live on the border
+  // element and are written only when true.
+  if (key.diag_up) {
+    Attr(border, "diagonalUp", "1");
+  }
+  if (key.diag_down) {
+    Attr(border, "diagonalDown", "1");
+  }
   AppendBorderEdge(border, "left", key.left_style, key.left_color, workbook);
   AppendBorderEdge(border, "right", key.right_style, key.right_color, workbook);
   AppendBorderEdge(border, "top", key.top_style, key.top_color, workbook);
   AppendBorderEdge(border, "bottom", key.bottom_style, key.bottom_color,
                    workbook);
+  if (key.diag_style != 0) {
+    AppendBorderEdge(border, "diagonal", key.diag_style, key.diag_color,
+                     workbook);
+    return;
+  }
   border.append_child("diagonal");
 }
 
@@ -986,10 +1003,11 @@ std::string StylesXml(const model::Workbook& workbook) {
     if (!xf.border.applied) {
       continue;
     }
-    const BorderKey key{xf.border.left_style, xf.border.right_style,
-                        xf.border.top_style,  xf.border.bottom_style,
-                        xf.border.left_color, xf.border.right_color,
-                        xf.border.top_color,  xf.border.bottom_color};
+    const BorderKey key{
+        xf.border.left_style,   xf.border.right_style,  xf.border.top_style,
+        xf.border.bottom_style, xf.border.left_color,   xf.border.right_color,
+        xf.border.top_color,    xf.border.bottom_color, xf.border.diag_style,
+        xf.border.diag_color,   xf.border.diag_up,      xf.border.diag_down};
     auto [it, inserted] = border_lookup.emplace(key, border_keys.size());
     if (inserted) {
       border_keys.push_back(key);

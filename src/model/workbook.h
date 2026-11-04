@@ -133,7 +133,8 @@ struct XfFill {
 };
 
 // Border ([MS-XLS] §2.5.20 CellXF): one BorderStyle and one IcvXF colour per
-// edge. The diagonal flags are not represented yet (KNOWN-SIMPLIFICATIONS).
+// edge, plus the diagonal line (dgDiag/icvDiag) and its direction flags
+// (grbitDiag: 0x40000000 down, 0x80000000 up).
 struct XfBorder {
   uint8_t left_style = 0;    // dgLeft: BorderStyle
   uint8_t right_style = 0;   // dgRight
@@ -143,7 +144,11 @@ struct XfBorder {
   uint8_t right_color = 0;   // icvRight
   uint8_t top_color = 0;     // icvTop
   uint8_t bottom_color = 0;  // icvBottom
-  bool applied = false;      // at least one edge has a line style
+  uint8_t diag_style = 0;    // dgDiag: BorderStyle of the diagonal line
+  uint8_t diag_color = 0;    // icvDiag
+  bool diag_up = false;      // fdiagUp: BL -> TR
+  bool diag_down = false;    // fdiagDown: TL -> BR
+  bool applied = false;      // an edge has a line style, or a diagonal renders
 };
 
 // Alignment ([MS-XLS] §2.5.20 CellXF): alc/alcV plus wrap, shrink-to-fit,

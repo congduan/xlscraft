@@ -109,6 +109,12 @@ constexpr uint32_t kXfBorderRightColorShift = 23;
 constexpr uint32_t kXfBorderTopColorMask = 0x0000007F;
 constexpr uint32_t kXfBorderBottomColorMask = 0x00003F80;
 constexpr uint32_t kXfBorderBottomColorShift = 7;
+constexpr uint32_t kXfDiagDownFlag = 0x40000000;  // fdiagDown: TL -> BR
+constexpr uint32_t kXfDiagUpFlag = 0x80000000;    // fdiagUp: BL -> TR
+constexpr uint32_t kXfDiagColorMask = 0x001FC000;
+constexpr uint32_t kXfDiagColorShift = 14;
+constexpr uint32_t kXfDiagStyleMask = 0x01E00000;
+constexpr uint32_t kXfDiagStyleShift = 21;
 constexpr uint32_t kXfFillPatternMask = 0xFC000000;
 constexpr uint32_t kXfFillPatternShift = 26;
 constexpr uint8_t kMaxFillPattern = 18;  // FillPattern 0..18
@@ -311,8 +317,15 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
       static_cast<uint8_t>(border_colors & kXfBorderTopColorMask));
   xf.border.bottom_color = IcvOrSystemForeground(static_cast<uint8_t>(
       (border_colors & kXfBorderBottomColorMask) >> kXfBorderBottomColorShift));
+  xf.border.diag_down = (border & kXfDiagDownFlag) != 0;
+  xf.border.diag_up = (border & kXfDiagUpFlag) != 0;
+  xf.border.diag_color = IcvOrSystemForeground(static_cast<uint8_t>(
+      (border_colors & kXfDiagColorMask) >> kXfDiagColorShift));
+  xf.border.diag_style = BorderStyleOrNone(
+      (border_colors & kXfDiagStyleMask) >> kXfDiagStyleShift, diagnostics);
   xf.border.applied = xf.border.left_style != 0 || xf.border.right_style != 0 ||
-                      xf.border.top_style != 0 || xf.border.bottom_style != 0;
+                      xf.border.top_style != 0 || xf.border.bottom_style != 0 ||
+                      xf.border.diag_style != 0;
 
   xf.fill.pattern = static_cast<uint8_t>((border_colors & kXfFillPatternMask) >>
                                          kXfFillPatternShift);
