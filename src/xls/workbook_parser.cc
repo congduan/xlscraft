@@ -107,6 +107,7 @@ constexpr uint32_t kXfBorderBottomColorMask = 0x00003F80;
 constexpr uint32_t kXfBorderBottomColorShift = 7;
 constexpr uint32_t kXfFillPatternMask = 0xFC000000;
 constexpr uint32_t kXfFillPatternShift = 26;
+constexpr uint8_t kMaxFillPattern = 18;  // FillPattern 0..18
 constexpr uint8_t kMaxBorderStyle = 13;  // BorderStyle 0..13
 constexpr uint16_t kXfFillForeColorMask = 0x007F;
 constexpr uint16_t kXfFillBackColorMask = 0x3F80;
@@ -289,6 +290,10 @@ std::expected<model::Xf, Error> ParseXf(const Record& rec,
 
   xf.fill.pattern = static_cast<uint8_t>((border_colors & kXfFillPatternMask) >>
                                          kXfFillPatternShift);
+  if (xf.fill.pattern > kMaxFillPattern) {
+    xf.fill.pattern = 0;
+    ++diagnostics.unmapped_xf_values;
+  }
   const uint16_t fill_colors = base::U16(data, kXfFillColorsOffset);
   xf.fill.fore_color = static_cast<uint8_t>(fill_colors & kXfFillForeColorMask);
   xf.fill.back_color = static_cast<uint8_t>(

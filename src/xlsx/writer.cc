@@ -796,10 +796,9 @@ void AppendFill(pugi::xml_node fills, const FillKey& key,
                 const model::Workbook& workbook) {
   pugi::xml_node fill = fills.append_child("fill");
   pugi::xml_node pattern = fill.append_child("patternFill");
-  Attr(pattern, "patternType",
-       key.pattern < std::size(kPatternTypes) ? kPatternTypes[key.pattern]
-                                              : "none");
-  if (key.pattern == 0) {
+  const bool known = key.pattern < std::size(kPatternTypes);
+  Attr(pattern, "patternType", known ? kPatternTypes[key.pattern] : "none");
+  if (!known || key.pattern == 0) {
     return;
   }
   AppendColor(pattern, "fgColor", key.fore, workbook);

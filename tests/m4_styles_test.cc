@@ -156,12 +156,30 @@ TEST(M4StylesTest, SolidFillWithoutBackColorUsesDefaultBackground) {
       << styles;
 }
 
+TEST(M4StylesTest, ReservedFillPatternIsDroppedAndCounted) {
+  Bytes globals;
+  Rec(globals, kRecFont, FontPayload("Arial"));
+  // fls = 19 is reserved.
+  Rec(globals, kRecXf, XfBody(0, 0, 0x0001, 0, 0, 0, 0, 19u << 26, 13));
+
+  auto workbook = ParseWorkbook(
+      BuildWorkbook({{"S", 0x0000, SheetWithRecords({})}}, Bytes{}, globals));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->styles.xfs.size(), 1u);
+  EXPECT_EQ(workbook->styles.xfs[0].fill.pattern, 0);
+  EXPECT_FALSE(workbook->styles.xfs[0].fill.applied);
+  EXPECT_EQ(workbook->diagnostics.unmapped_xf_values, 1u);
+}
+
 TEST(M4StylesTest, UnknownFillPatternFallsBackToNone) {
+  // Direct IR may carry a pattern the parser would have dropped.
   model::Xf xf;
   xf.fill = model::XfFill{19, 13, 0, true};
   const std::string styles = StylesXmlOf(WorkbookWithXf(xf));
 
-  EXPECT_NE(styles.find("<patternFill patternType=\"none\"/>"),
+  EXPECT_NE(styles.find("<fills count=\"2\"><fill><patternFill "
+                        "patternType=\"none\"/></fill><fill><patternFill "
+                        "patternType=\"none\"/></fill></fills>"),
             std::string::npos)
       << styles;
 }
