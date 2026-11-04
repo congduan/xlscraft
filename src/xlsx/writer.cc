@@ -38,6 +38,10 @@
 namespace xlscraft::xlsx {
 namespace {
 
+// SpreadsheetML outline cap on <row outlineLevel>/<col outlineLevel>
+// (ECMA-376 §18.3.1.13 / §18.3.1.61).
+constexpr uint32_t kMaxOutlineLevelXml = 7;
+
 constexpr std::string_view kSpreadsheetmlNamespace =
     "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 constexpr std::string_view kRelationshipsNamespace =
@@ -1419,8 +1423,12 @@ std::expected<std::string, Error> WorksheetXml(
       if (column.hidden) {
         Attr(node, "hidden", "1");
       }
+      // Defence in depth: the parser clamps to the SpreadsheetML cap already,
+      // but an IR assembled by hand may carry a larger level.
       if (column.outline_level != 0) {
-        Attr(node, "outlineLevel", std::to_string(column.outline_level));
+        Attr(node, "outlineLevel",
+             std::to_string(std::min<uint32_t>(column.outline_level,
+                                               kMaxOutlineLevelXml)));
       }
       if (column.collapsed) {
         Attr(node, "collapsed", "1");
@@ -1498,7 +1506,9 @@ std::expected<std::string, Error> WorksheetXml(
           Attr(row, "hidden", "1");
         }
         if (info->outline_level != 0) {
-          Attr(row, "outlineLevel", std::to_string(info->outline_level));
+          Attr(row, "outlineLevel",
+               std::to_string(std::min<uint32_t>(info->outline_level,
+                                                 kMaxOutlineLevelXml)));
         }
         if (info->collapsed) {
           Attr(row, "collapsed", "1");

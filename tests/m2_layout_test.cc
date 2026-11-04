@@ -55,8 +55,10 @@ constexpr uint16_t kColCollapsed = 0x1000;
 constexpr uint8_t kRowHidden = 0x20;
 constexpr uint8_t kRowCustomHeight = 0x40;
 constexpr uint8_t kRowFormatted = 0x80;
-// Row grbit (the 16-bit word at offset 12; the option byte is its low half):
-// bits 0..2 are the outline level, bit 4 is fCollapsed ([MS-XLS] §2.4.221).
+// Row option byte ([MS-XLS] §2.4.221): bits 0..2 are the outline level,
+// bit 4 is fCollapsed; the option byte is the low half of the grbit word
+// at offset 12 and packs hidden/customHeight/formatted too.
+constexpr uint16_t kRowOutlineLevel1 = 1;
 constexpr uint16_t kRowOutlineLevel2 = 2;
 constexpr uint16_t kRowCollapsed = 0x0010;
 
@@ -153,9 +155,8 @@ TEST(M2LayoutTest, DecodesHiddenRow) {
   EXPECT_TRUE(row.hidden);
   EXPECT_FALSE(row.custom_height);
 }
-
 TEST(M2LayoutTest, DecodesRowOutlineLevelAndCollapsed) {
-  // Row grbit bits 0..2 are the outline level and bit 4 is fCollapsed
+  // Row option byte bits 0..2 are the outline level and bit 4 is fCollapsed
   // ([MS-XLS] §2.4.221); both map to SpreadsheetML <row> attributes.
   auto workbook = ParseOneSheet(
       {{kRecRow, RowPayload(6, 255, 0, kRowOutlineLevel2 | kRowCollapsed)}});
@@ -164,6 +165,9 @@ TEST(M2LayoutTest, DecodesRowOutlineLevelAndCollapsed) {
   EXPECT_EQ(row.outline_level, 2);
   EXPECT_TRUE(row.collapsed);
   EXPECT_FALSE(row.hidden);
+  const std::string xml = SheetXml(*workbook);
+  EXPECT_NE(xml.find("outlineLevel=\"2\""), std::string::npos) << xml;
+  EXPECT_NE(xml.find("collapsed=\"1\""), std::string::npos) << xml;
 }
 
 TEST(M2LayoutTest, DecodesColumnOutlineLevelAndCollapsed) {
@@ -177,6 +181,31 @@ TEST(M2LayoutTest, DecodesColumnOutlineLevelAndCollapsed) {
   EXPECT_EQ(column.outline_level, 1);
   EXPECT_TRUE(column.collapsed);
   EXPECT_FALSE(column.hidden);
+  const std::string xml = SheetXml(*workbook);
+  EXPECT_NE(xml.find("outlineLevel=\"1\""), std::string::npos) << xml;
+  EXPECT_NE(xml.find("collapsed=\"1\""), std::string::npos) << xml;
+}
+
+TEST(M2LayoutTest, OutlineOnlyRowWithoutCellsStillEmitsRow) {
+  // A row carrying nothing but outline state needs its <row> element, the
+  // same rule as hidden or custom-height rows.
+  auto workbook =
+      ParseOneSheet({{kRecRow, RowPayload(3, 255, 0, kRowOutlineLevel1)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::string xml = SheetXml(*workbook);
+  EXPECT_NE(xml.find("outlineLevel=\"1\""), std::string::npos) << xml;
+}
+
+TEST(M2LayoutTest, WriterClampsHandAssembledOutlineLevelToSeven) {
+  // Defence in depth: the parser caps levels at 7 already; the writer must
+  // uphold the cap even for an IR assembled by hand.
+  model::Workbook workbook = OneCellWorkbook();
+  model::RowInfo info = RowHeight(0, 255);
+  info.outline_level = 15;
+  workbook.sheets[0].rows.push_back(info);
+  const std::string xml = SheetXml(workbook);
+  EXPECT_NE(xml.find("outlineLevel=\"7\""), std::string::npos) << xml;
+  EXPECT_EQ(xml.find("outlineLevel=\"15\""), std::string::npos) << xml;
 }
 
 TEST(M2LayoutTest, IgnoresRowXfWhenNotFormatted) {

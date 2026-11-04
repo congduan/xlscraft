@@ -134,11 +134,10 @@ constexpr size_t kRowXfOffset = 14;
 constexpr uint8_t kRowHiddenFlag = 0x20;
 constexpr uint8_t kRowCustomHeightFlag = 0x40;
 constexpr uint8_t kRowFormattedFlag = 0x80;
-// The full grbit is the 16-bit word at kRowOptionOffset: bits 0..2 are the
+// The option byte at kRowOptionOffset packs everything: bits 0..2 are the
 // outline level and bit 4 is fCollapsed ([MS-XLS] §2.4.221).
-constexpr uint16_t kRowFlagsOffset = 12;
-constexpr uint16_t kRowOutlineMask = 0x0007;
-constexpr uint16_t kRowCollapsedFlag = 0x0010;
+constexpr uint8_t kRowOutlineMask = 0x07;
+constexpr uint8_t kRowCollapsedFlag = 0x10;
 constexpr uint16_t kRowXfMask = 0x0FFF;
 constexpr uint16_t kRowMinHeight = 2;
 constexpr uint16_t kRowMaxHeight = 8192;
@@ -863,11 +862,8 @@ std::expected<model::RowInfo, Error> ParseRow(const Record& rec) {
   row.hidden = (options & kRowHiddenFlag) != 0;
   row.custom_height = (options & kRowCustomHeightFlag) != 0;
   row.formatted = (options & kRowFormattedFlag) != 0;
-  // The outline bits live in the high byte of the grbit word, which the
-  // option byte never sees, so read the full word for them.
-  const uint16_t flags = base::U16(rec.data, kRowFlagsOffset);
-  row.outline_level = static_cast<uint8_t>(flags & kRowOutlineMask);
-  row.collapsed = (flags & kRowCollapsedFlag) != 0;
+  row.outline_level = options & kRowOutlineMask;
+  row.collapsed = (options & kRowCollapsedFlag) != 0;
   row.xf_index = row.formatted
                      ? static_cast<uint16_t>(base::U16(rec.data, kRowXfOffset) &
                                              kRowXfMask)
