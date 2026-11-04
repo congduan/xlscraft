@@ -704,8 +704,11 @@ std::expected<model::Cell, Error> ParseBoolErr(const Record& rec) {
 
 // ColInfo ([MS-XLS] §2.4.53): a formatted column range. coldx is in 1/256th
 // of a character width; the writer adds SpreadsheetML's cell padding when it
-// emits <col width>.
-std::expected<model::ColumnInfo, Error> ParseColInfo(const Record& rec) {
+// emits <col width>. A range outside A..IV is ignored (nullopt): real
+// Excel-produced files carry degenerate ranges that LibreOffice also ignores,
+// and one such record must not discard the sheet.
+std::expected<std::optional<model::ColumnInfo>, Error> ParseColInfo(
+    const Record& rec) {
   if (rec.data.size() < kColInfoSize) {
     return std::unexpected(Error{"COLINFO record too short"});
   }
@@ -713,7 +716,7 @@ std::expected<model::ColumnInfo, Error> ParseColInfo(const Record& rec) {
   column.first = base::U16(rec.data, kColInfoFirstOffset);
   column.last = base::U16(rec.data, kColInfoLastOffset);
   if (column.first > kMaxCol || column.last > kMaxCol) {
-    return std::unexpected(Error{"COLINFO column is outside the BIFF8 grid"});
+    return std::optional<model::ColumnInfo>{};
   }
   if (column.last < column.first) {
     return std::unexpected(Error{"COLINFO colLast is before colFirst"});
@@ -723,7 +726,7 @@ std::expected<model::ColumnInfo, Error> ParseColInfo(const Record& rec) {
   const uint16_t flags = base::U16(rec.data, kColInfoFlagsOffset);
   column.hidden = (flags & kColInfoHiddenFlag) != 0;
   column.user_set = (flags & kColInfoUserSetFlag) != 0;
-  return column;
+  return std::optional<model::ColumnInfo>{column};
 }
 
 // Row ([MS-XLS] §2.4.221): the row's height and visibility. colMic/colMac
@@ -1276,7 +1279,16 @@ std::expected<void, Error> AppendSheetRecord(
       if (!column) {
         return std::unexpected(std::move(column.error()));
       }
-      sheet.columns.push_back(*column);
+      if (!column->has_value()) {
+        const uint16_t first = base::U16(rec.data, kColInfoFirstOffset);
+        const uint16_t last = base::U16(rec.data, kColInfoLastOffset);
+        sheet.warnings.push_back(
+            "COLINFO range " + std::to_string(first) + ".." +
+            std::to_string(last) +
+            " is outside the BIFF8 grid; ignored the record");
+        return {};
+      }
+      sheet.columns.push_back(**column);
       return {};
     }
     case kRecRow: {

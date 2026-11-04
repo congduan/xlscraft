@@ -478,15 +478,15 @@ whole workbook. The record is now ignored with a sheet warning; a later valid
 
 **Plan:** landed in M5.
 
-### COLINFO ranges outside the BIFF8 grid
+### COLINFO ranges outside the BIFF8 grid are ignored (M5)
 
-Three files declare `colFirst`/`colLast` above 255. The parser rejects such a
-`ColInfo` record (and therefore the workbook). One of them opens in
-LibreOffice but renders an empty sheet, so the range is degenerate rather than
-a legal 256-column sentinel.
+Three baseline files declare `colFirst`/`colLast` above 255. The parser used
+to reject such a `ColInfo` record (and therefore the workbook). One of them
+opens in LibreOffice but renders an empty sheet, so the range is degenerate
+rather than a legal 256-column sentinel. The record is now ignored with a
+sheet warning; other `ColInfo` records in the same sheet still apply.
 
-**Plan:** clamp/ignore the record with a warning if a real Excel-produced file
-demonstrates the sentinel.
+**Plan:** landed in M5.
 
 ### BIFF5/7 "Book" streams are unsupported
 

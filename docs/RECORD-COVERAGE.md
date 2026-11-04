@@ -240,7 +240,7 @@ part.
 | MulBlank record too short / truncated IXFCell array | `M2CellTest.MulBlankTooShortIsError`, `MulBlankTruncatedArrayIsError` |
 | MulBlank colLast disagrees with the IXFCell count | `M2CellTest.MulBlankColLastMismatchIsError` |
 | MulBlank column outside A..IV | `M2CellTest.MulBlankColumnOutsideGridIsError` |
-| ColInfo too short / colLast before colFirst / column outside A..IV | `M2LayoutTest.ColumnInfoTooShortIsError`, `ColumnInfoColLastBeforeFirstIsError`, `ColumnInfoColumnOutsideGridIsError` |
+| ColInfo too short / colLast before colFirst / column outside A..IV | `M2LayoutTest.ColumnInfoTooShortIsError`, `ColumnInfoColLastBeforeFirstIsError`; an out-of-grid range is ignored with a warning (`ColumnInfoColumnOutsideGridIsIgnoredWithWarning`, `ColumnInfoOutsideGridDoesNotDropALaterValidRecord`, `ColumnInfoFirstOutsideGridIsIgnored`) |
 | Row too short / colMac before colMic / height out of range | `M2LayoutTest.RowTooShortIsError`, `RowColMacBeforeColMicIsError`, `RowHeightOutOfRangeIsError` |
 | DefColWidth too short / width out of range / duplicate | `M2LayoutTest.DefColWidthTooShortIsError`, `DefColWidthOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |
 | DefaultRowHeight too short / height out of range / duplicate | `M2LayoutTest.DefaultRowHeightTooShortIsError`, `DefaultRowHeightOutOfRangeIsError`, `DuplicateDefaultGeometryIsError` |

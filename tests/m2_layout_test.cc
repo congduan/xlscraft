@@ -188,12 +188,35 @@ TEST(M2LayoutTest, ColumnInfoColLastBeforeFirstIsError) {
       << workbook.error().message;
 }
 
-TEST(M2LayoutTest, ColumnInfoColumnOutsideGridIsError) {
+TEST(M2LayoutTest, ColumnInfoColumnOutsideGridIsIgnoredWithWarning) {
   auto workbook =
       ParseOneSheet({{kRecColInfo, ColInfoPayload(0, 256, 256, 0)}});
-  ASSERT_FALSE(workbook.has_value());
-  EXPECT_NE(workbook.error().message.find("BIFF8 grid"), std::string::npos)
-      << workbook.error().message;
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  EXPECT_TRUE(workbook->sheets[0].columns.empty());
+  ASSERT_EQ(workbook->sheets[0].warnings.size(), 1u);
+  EXPECT_NE(workbook->sheets[0].warnings[0].find("COLINFO"), std::string::npos);
+  EXPECT_NE(workbook->sheets[0].warnings[0].find("0..256"), std::string::npos);
+}
+
+TEST(M2LayoutTest, ColumnInfoOutsideGridDoesNotDropALaterValidRecord) {
+  auto workbook =
+      ParseOneSheet({{kRecColInfo, ColInfoPayload(300, 300, 256, 0)},
+                     {kRecColInfo, ColInfoPayload(1, 3, 512, 0)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  const std::vector<model::ColumnInfo>& columns = workbook->sheets[0].columns;
+  ASSERT_EQ(columns.size(), 1u);
+  EXPECT_EQ(columns[0].first, 1);
+  EXPECT_EQ(columns[0].last, 3);
+  EXPECT_EQ(columns[0].width_256, 512);
+  ASSERT_EQ(workbook->sheets[0].warnings.size(), 1u);
+}
+
+TEST(M2LayoutTest, ColumnInfoFirstOutsideGridIsIgnored) {
+  auto workbook =
+      ParseOneSheet({{kRecColInfo, ColInfoPayload(256, 300, 256, 0)}});
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  EXPECT_TRUE(workbook->sheets[0].columns.empty());
+  ASSERT_EQ(workbook->sheets[0].warnings.size(), 1u);
 }
 
 TEST(M2LayoutTest, ColumnInfoXfIndexOutOfRangeIsError) {
