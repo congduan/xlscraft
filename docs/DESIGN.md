@@ -193,7 +193,9 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 
 ### 6.6 Encryption
 - ☐ BIFF8 RC4 CryptoAPI (--password)
-- ☐ XOR explicit rejection message
+- ✅ FILEPASS (0x002F) detection during globals parsing → dedicated
+  "workbook is encrypted" error for both XOR and RC4 markers; no
+  de-obfuscation is attempted (M6)
 
 ### 6.7 Embedding & platforms
 - ☐ C API (buffer in/out)

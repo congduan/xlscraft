@@ -154,6 +154,7 @@ Every implemented record has a `kRecXxx` constant in
 | Window1 flags (`fHidden`/`fVeryHidden`/`fIconic`/scroll/tabs/`wTabRatio`) | 0x003D | §2.4.345 | ✅ | `ParsesWindow1Geometry`, `WritesLocalDefinedNameAndVeryHiddenWindow` |
 | Date1904 → `workbookPr/@date1904` | 0x0022 | §2.4.77 | ✅ | `ParsesDate1904`, `WritesBookViewsDateSystemAndDefinedNames` |
 | WriteAccess — read-only metadata, skipped | 0x005C | §2.4.349 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
+| FilePass — encrypted workbook marker | 0x002F | §2.4.117 | ✅ | Pre-scanned before record parsing; rejects with a dedicated error (`M1GlobalsTest.FilePassReportsDedicatedEncryptionError`, `FilePassIsDetectedBeforeEncryptedRecords`, `WithoutFilePassParsesNormally`). No decryption (M6) |
 | SupBook — external link, skipped and counted | 0x01AE | §2.4.271 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
 | ExternSheet — external link, skipped and counted | 0x0017 | §2.4.106 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
 | ExternName — external link, skipped and counted | 0x0023 | §2.4.105 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |

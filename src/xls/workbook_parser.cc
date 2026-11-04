@@ -383,6 +383,27 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
   return std::optional<model::CalcSettings>{std::move(calc)};
 }
 
+// FILEPASS ([MS-XLS] §2.4.117) marks an encrypted workbook and MUST appear
+// before the encrypted records. Scanning ahead is required: the records after
+// it are encrypted, so parsing them as FONT/FORMAT produces misleading
+// "out of bounds" errors. This only detects the marker; no de-obfuscation is
+// attempted.
+bool HasFilePass(Bytes stream) {
+  RecordStream records(stream);
+  for (;;) {
+    auto next = records.Next();
+    if (!next || !next->has_value()) {
+      return false;  // malformed stream: let the main loop report it
+    }
+    if ((*next)->id == kRecFilePass) {
+      return true;
+    }
+    if ((*next)->id == kRecEof) {
+      return false;
+    }
+  }
+}
+
 }  // namespace
 
 std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
@@ -410,6 +431,13 @@ std::expected<model::Workbook, Error> ParseGlobals(Bytes stream) {
     if (dt != kBofDtGlobals) {
       return std::unexpected(Error{"BOF dt is not workbook globals (0x0005)"});
     }
+  }
+
+  // Encryption is detected before record parsing so encrypted payloads never
+  // reach FONT/FORMAT handlers and surface as misleading bounds errors.
+  if (HasFilePass(stream)) {
+    return std::unexpected(
+        Error{"workbook is encrypted (FILEPASS); decryption is not supported"});
   }
 
   model::Workbook workbook;

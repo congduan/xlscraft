@@ -70,6 +70,7 @@ bool IsDecodedSheetRecord(uint16_t id) {
 bool IsGlobalsRecord(uint16_t id) {
   switch (id) {
     case kRecCodepage:
+    case kRecFilePass:
     case kRecBoundSheet:
     case kRecSst:
     case kRecFont:

@@ -251,5 +251,48 @@ TEST(M1GlobalsTest, MissingEofIsError) {
   EXPECT_NE(workbook.error().message.find("EOF"), std::string::npos);
 }
 
+TEST(M1GlobalsTest, FilePassReportsDedicatedEncryptionError) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecFilePass, Bytes{0x00, 0x00});  // XOR marker payload
+  Rec(stream, kRecEof, Bytes{});
+
+  auto workbook = ParseGlobals(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("encrypted"), std::string::npos)
+      << workbook.error().message;
+  EXPECT_NE(workbook.error().message.find("FILEPASS"), std::string::npos)
+      << workbook.error().message;
+}
+
+TEST(M1GlobalsTest, FilePassIsDetectedBeforeEncryptedRecords) {
+  // The FONT record before FILEPASS is deliberately malformed. A sequential
+  // parser would report "FONT record too short"; the pre-scan must name
+  // encryption instead, because everything after FILEPASS is ciphertext.
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecFont, Bytes{0x00});
+  Rec(stream, kRecFilePass, Bytes{0x01, 0x00});  // RC4 marker payload
+  Rec(stream, kRecEof, Bytes{});
+
+  auto workbook = ParseGlobals(stream);
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("encrypted"), std::string::npos)
+      << workbook.error().message;
+  EXPECT_EQ(workbook.error().message.find("FONT"), std::string::npos)
+      << workbook.error().message;
+}
+
+TEST(M1GlobalsTest, WithoutFilePassParsesNormally) {
+  Bytes stream;
+  Rec(stream, kRecBof, Bof());
+  Rec(stream, kRecCodepage, CodepagePayload(1252));
+  Rec(stream, kRecEof, Bytes{});
+
+  auto workbook = ParseGlobals(stream);
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  EXPECT_EQ(workbook->codepage, 1252);
+}
+
 }  // namespace
 }  // namespace xlscraft::xls

@@ -497,15 +497,16 @@ This is a scope boundary, not a parser defect.
 **Plan:** out of scope; a future version can detect `Book` and reject with a
 version-specific message.
 
-### Encryption is not detected before record parsing
+### Encryption is detected before record parsing (M5)
 
-`xor-encryption-abc.xls` is XOR-obfuscated. FILEPASS is not handled yet, so
-the encrypted bytes reach the FONT parser and surface as `FONT name out of
-bounds` instead of a clear "encrypted workbook" error. Conversion correctly
-does not produce a corrupt package.
+`xor-encryption-abc.xls` is XOR-obfuscated. FILEPASS is now detected by a
+pre-scan of the globals substream, so conversion rejects with
+`workbook is encrypted (FILEPASS); decryption is not supported` instead of
+letting ciphertext reach the FONT parser and surface as a misleading
+`FONT name out of bounds`. Both XOR and RC4 markers are rejected the same
+way; no de-obfuscation or password path is promised here.
 
-**Plan:** M6 detects FILEPASS while parsing globals and rejects with a
-dedicated reason; no de-obfuscation is promised here.
+**Plan:** detection landed in M5. Decryption is M6 scope.
 
 ### Non-finite cached values map to #NUM! (M5)
 

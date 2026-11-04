@@ -29,6 +29,7 @@ inline constexpr uint16_t kRecBoundSheet = 0x0085;   // §2.4.28 BoundSheet8
 inline constexpr uint16_t kRecSst = 0x00FC;          // §2.4.265 SST
 inline constexpr uint16_t kRecContinue = 0x003C;     // §2.4.58 Continue
 inline constexpr uint16_t kRecCodepage = 0x0042;     // §2.4.52 CodePage
+inline constexpr uint16_t kRecFilePass = 0x002F;     // §2.4.117 FilePass
 inline constexpr uint16_t kRecLabelSst = 0x00FD;     // §2.4.149 LabelSst
 inline constexpr uint16_t kRecDimensions = 0x0200;   // §2.4.93 Dimensions
 inline constexpr uint16_t kRecLabel = 0x0204;        // §2.4.148 Label
