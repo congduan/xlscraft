@@ -275,7 +275,7 @@ reader shared with the SST path, then lift this entry.
 
 ### Array formula members share the ARRAY expression verbatim
 
-Every ptgExp member inside an ARRAY ref8 range emits the ARRAY's shared
+Every ptgExp member inside an ARRAY refU range emits the ARRAY's shared
 expression as its `<f>` text; per-member relative-reference shifting (the
 way Excel displays `=SUM(A1:A3)` differently in each member cell) is not
 performed, and the shared-formula master/member distinction is not written
