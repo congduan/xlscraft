@@ -304,3 +304,68 @@ Commits in this batch (local, not pushed):
 | `4e8506a` | `fix(M5)`: ignore out-of-grid COLINFO ranges with a warning |
 | `08d9ec5` | `fix(M5)`: map non-finite numbers to `#NUM!` instead of rejecting |
 | `8c25f4f` | `fix(M5)`: detect FILEPASS before parsing encrypted records |
+
+## 9. M5 fix round (2026-11-04, after review of `ecce772..2c720a4`)
+
+Baseline: `2c720a4`. Five review findings were fixed; the remaining
+cached-STRING/Continue limitation was recorded in
+`docs/KNOWN-SIMPLIFICATIONS.md` without a code change.
+
+- FORMULA cached results now decode from `FormulaValue` ([MS-XLS]
+  §2.5.133), not from grbit bits: string/bool/error/blank-string when
+  `fExprO == 0xFFFF`, Xnum otherwise.
+- `PtgAttrSum` is no longer skipped: it fails the text render and the cell
+  keeps its cached value instead of emitting a formula with SUM dropped.
+- `ptgAreaErr` consumes its full 8-byte payload (AreaErrPtg size 9);
+  `ptgRefErr` stays at 4.
+- An unresolved ptgExp member is written with its cached value only, never
+  with the master reference as `<f>`.
+- Per-sheet detailed warnings are capped at 64; overflow appends one
+  `N more warnings suppressed` line.
+
+Verification:
+
+```
+$ cmake --build build -j 2
+[100%] Built target m3_rpn_test
+
+$ ctest --test-dir build --output-on-failure
+100% tests passed, 0 tests failed out of 311
+
+$ clang-format --dry-run --Werror (src/ tests/)
+format: clean
+
+$ git diff -- src/cfb src/base | wc -l
+0
+```
+
+Corpus re-run against the same 100 POI HSSF files:
+
+```
+$ python3 tests/corpus_smoke.py build/tests/corpus_convert
+Summary: 100 files | success 73 | warning 18 | reject 9 | crash 0
+Converted: 91/100 (91.0%)
+PASS: 0 crashes, converted rate above the floor
+```
+
+| Result | §8 (M5) | §9 (fix round) | Delta |
+| --- | ---: | ---: | ---: |
+| success | 70 | 73 | +3 |
+| warning | 21 | 18 | -3 |
+| clean reject | 9 | 9 | 0 |
+| crash | 0 | 0 | 0 |
+| converted (success + warning) | 91 | 91 | 0 |
+
+The warning set changed rather than the converted rate: `44297.xls`,
+`AreaErrPtg.xls` and `SingleLetterRanges.xls` now warn because their
+`PtgAttrSum` formula is no longer silently rendered without SUM, while the
+FormulaValue fix removes spurious cached-value degradations from formulas
+whose string/bool/error result had been read as a double. Remaining rejects
+are the same clusters as §8.
+
+Commits in this round (local, not pushed):
+
+| Commit | Scope |
+| --- | --- |
+| `0159867` | `fix(M5)`: correct formula cache decoding and degradation paths |
+| (this commit) | `docs`: register the cached-STRING Continue limit and this report |
