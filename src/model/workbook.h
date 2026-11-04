@@ -398,9 +398,9 @@ struct Diagnostics {
   uint32_t unknown_records = 0;        // globals records with no handler
   uint32_t external_link_records = 0;  // SupBook/ExternSheet/ExternName
   uint32_t skipped_defined_names = 0;  // Lbl not renderable by this batch
-  // Reserved XF enumeration values (border styles 14-15, text rotations
-  // 181-254, vertical alignments 5-7). Each occurrence is reset to the
-  // SpreadsheetML default and counted here.
+  // Reserved XF enumeration values (fill patterns 19-63, border styles
+  // 14-15, text rotations 181-254, vertical alignments 5-7). Each occurrence
+  // is reset to the SpreadsheetML default and counted here.
   uint32_t unmapped_xf_values = 0;
 };
 
