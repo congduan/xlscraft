@@ -289,9 +289,9 @@ TEST(M3RpnTest, PtgAttrSumIsNotSilentlySkipped) {
 }
 
 TEST(M3RpnTest, BarePtgExpIsAccepted) {
-  // 0x01 is the spec spelling of PtgExp; 0x41 is the array-class variant real
-  // writers emit. Both carry rw + ColRelU.
-  auto ast = ParseRpnTokens(Bytes({0x01, 0x02, 0x00, 0x03, 0xC0}));
+  // PtgExp starts with 0x01 and carries plain row/column fields. 0x41 is
+  // PtgFunc (value class), not a PtgExp variant.
+  auto ast = ParseRpnTokens(Bytes({0x01, 0x02, 0x00, 0x03, 0x00}));
   ASSERT_TRUE(ast) << ast.error().message;
   const auto* exp = std::get_if<FormulaExp>(&ast->token);
   ASSERT_NE(exp, nullptr);
@@ -606,22 +606,27 @@ Bytes StringPayload(std::string_view text) {
   return payload;
 }
 
-// An ARRAY record: ref8 (rows first..last, cols first..last), grbitNotUsed,
-// cce, rgce. The rgce is ptgInt 5 — the shared expression.
+// An ARRAY record ([MS-XLS] §2.4.4): refU (rows 2+2, cols 1+1),
+// fAlwaysCalc/reserved (2), unused (4), cce (2), rgce.
 Bytes ArrayPayload(uint16_t row_first, uint16_t row_last, uint16_t col_first,
                    uint16_t col_last, const Bytes& rgce) {
   Bytes payload;
   xls::test::Put16(payload, row_first);
   xls::test::Put16(payload, row_last);
-  xls::test::Put16(payload, col_first);
-  xls::test::Put16(payload, col_last);
-  xls::test::Put16(payload, 0);  // grbitNotUsed
+  payload.push_back(static_cast<uint8_t>(col_first));
+  payload.push_back(static_cast<uint8_t>(col_last));
+  payload.push_back(0x00);  // fAlwaysCalc = 0, reserved = 0
+  payload.push_back(0x00);
+  for (int i = 0; i < 4; ++i) {
+    payload.push_back(0x00);  // unused
+  }
   xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));
   payload.insert(payload.end(), rgce.begin(), rgce.end());
   return payload;
 }
 
-// A FORMULA whose rgce is a ptgExp pointing at the ARRAY master cell.
+// A FORMULA whose rgce is a ptgExp pointing at the ARRAY master cell. PtgExp
+// carries plain row/column fields and starts with 0x01 ([MS-XLS] §2.5.198.58).
 Bytes ExpFormula(uint16_t row, uint16_t col, uint16_t master_row,
                  uint16_t master_col) {
   Bytes payload;
@@ -633,10 +638,10 @@ Bytes ExpFormula(uint16_t row, uint16_t col, uint16_t master_row,
   }
   xls::test::Put16(payload, 0x0000);  // grbit: number cache
   xls::test::Put32(payload, 0);       // chn
-  const Bytes rgce = {0x41, static_cast<uint8_t>(master_row & 0xFF),
+  const Bytes rgce = {0x01, static_cast<uint8_t>(master_row & 0xFF),
                       static_cast<uint8_t>(master_row >> 8),
                       static_cast<uint8_t>(master_col & 0xFF),
-                      static_cast<uint8_t>((master_col >> 8) | 0xC0)};
+                      static_cast<uint8_t>(master_col >> 8)};
   xls::test::Put16(payload, static_cast<uint16_t>(rgce.size()));
   payload.insert(payload.end(), rgce.begin(), rgce.end());
   return payload;
@@ -736,8 +741,9 @@ TEST(M3SheetFormulaTest, ArrayCceBeyondRecordIsError) {
   Bytes body;
   xls::test::Rec(body, kRecBof, xls::test::SheetBof());
   Bytes payload = ArrayPayload(0, 1, 0, 1, {0x1E, 0x05, 0x00});
-  payload[payload.size() - 4] = 0xFF;  // cce low byte far beyond the record
-  payload[payload.size() - 3] = 0xFF;
+  const size_t cce_at = payload.size() - 3 - 2;
+  payload[cce_at] = 0xFF;  // cce low byte far beyond the record
+  payload[cce_at + 1] = 0xFF;
   xls::test::Rec(body, kRecArray, payload);
   xls::test::Rec(body, kRecEof, Bytes{});
 
@@ -787,6 +793,36 @@ TEST(M3SheetFormulaTest, ArrayMasterFormulaCellUsesArrayExpression) {
   const auto* formula = std::get_if<model::FormulaText>(&sheet->cells[0].value);
   ASSERT_NE(formula, nullptr);
   EXPECT_EQ(formula->text, "42");
+}
+
+TEST(M3SheetFormulaTest, ArrayReadsRealRecordLayout) {
+  // Raw ARRAY bytes from a real BIFF8 file: refU C1:C9, fAlwaysCalc and
+  // reserved zero, unused = 00 00 02 FE, cce 12, rgce SIN(B1:B9). The
+  // non-zero unused bytes prove the parser skips them at the right offset.
+  const Bytes array_rec = {0x00, 0x00, 0x08, 0x00, 0x02, 0x02, 0x00, 0x00, 0x00,
+                           0x00, 0x02, 0xFE, 0x0C, 0x00, 0x45, 0x00, 0x00, 0x08,
+                           0x00, 0x01, 0xC0, 0x01, 0xC0, 0x41, 0x0F, 0x00};
+
+  Bytes body;
+  xls::test::Rec(body, kRecBof, xls::test::SheetBof());
+  xls::test::Rec(body, kRecArray, array_rec);
+  xls::test::Rec(body, kRecFormula, ExpFormula(0, 2, 0, 2));
+  xls::test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseSheet(body, 0);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 1u);
+  const auto* formula = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(formula, nullptr);
+  EXPECT_EQ(formula->text, "SIN(B1:B9)");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3RpnTest, ColumnOutsideTheBiff8GridIsRejected) {
+  // ptgRef with column 257; BIFF8 ends at IV (255).
+  auto ast = ParseRpnTokens(Bytes({0x24, 0x00, 0x00, 0x01, 0x01}));
+  ASSERT_FALSE(ast);
+  EXPECT_NE(ast.error().message.find("column"), std::string::npos);
 }
 
 }  // namespace

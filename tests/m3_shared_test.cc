@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// SHRFMLA ([MS-XLS] §2.4.232) gate. A shared formula is written as a master
+// SHRFMLA ([MS-XLS] §2.4.260) gate. A shared formula is written as a master
 // FORMULA that carries the expression, a SHRFMLA record that repeats the
-// expression plus the ref8 range it covers, and one FORMULA per member whose
+// expression plus the refU range it covers, and one FORMULA per member whose
 // rgce is a single ptgExp pointing back at the master. Members must resolve
 // the master definition and shift every *relative* reference by the member's
 // offset from the master; absolute halves stay put.
@@ -42,9 +42,11 @@ using test::Put32;
 constexpr uint8_t kPtgAdd = 0x03;
 constexpr uint8_t kPtgRefV = 0x44;
 constexpr uint8_t kPtgRef = 0x24;
-constexpr uint8_t kPtgExpClass = 0x41;  // ptgExp | array class
+constexpr uint8_t kPtgRefN = 0x2C;
+constexpr uint8_t kPtgAreaN = 0x2D;
+constexpr uint8_t kPtgExp = 0x01;
 
-// RgceLoc ([MS-XLS] §2.5.19.4): rw then ColRelU. Bit 15 is fRwRel, bit 14
+// RgceLoc ([MS-XLS] §2.5.198.110): rw then ColRelU. Bit 15 is fRwRel, bit 14
 // fColRel, low 14 bits the zero-based column.
 Bytes RefToken(uint8_t token, uint16_t row, uint16_t col, bool row_relative,
                bool col_relative) {
@@ -61,9 +63,38 @@ Bytes RefToken(uint8_t token, uint16_t row, uint16_t col, bool row_relative,
   return out;
 }
 
-// ptgExp ([MS-XLS] §2.5.198.114): the shared-formula master cell.
+// RgceLocRel ([MS-XLS] §2.5.198.111): a relative half is an offset from the
+// master cell, encoded with the same flag bits as RgceLoc.
+Bytes RefNToken(uint16_t row_offset, int16_t col_offset) {
+  Bytes out = {kPtgRefN};
+  Put16(out, row_offset);
+  uint16_t col_field = static_cast<uint16_t>(col_offset) & 0x3FFF;
+  col_field |= 0xC000;  // fColRel | fRwRel
+  Put16(out, col_field);
+  return out;
+}
+
+// RgceAreaRel ([MS-XLS] §2.5.198.106) for ptgAreaN: two relative row/column
+// offsets from the master cell.
+Bytes AreaNToken(uint16_t row_first, uint16_t row_last, int16_t col_first,
+                 int16_t col_last) {
+  Bytes out = {kPtgAreaN};
+  Put16(out, row_first);
+  Put16(out, row_last);
+  Put16(out, static_cast<uint16_t>((static_cast<uint16_t>(col_first) & 0x3FFF) |
+                                   0xC000));
+  Put16(out, static_cast<uint16_t>((static_cast<uint16_t>(col_last) & 0x3FFF) |
+                                   0xC000));
+  return out;
+}
+
+// ptgExp ([MS-XLS] §2.5.198.58): row and column of the shared-formula master.
+// The ptg byte is 0x01; the column is a plain Col, not a ColRelU.
 Bytes ExpToken(uint16_t master_row, uint16_t master_col) {
-  return RefToken(kPtgExpClass, master_row, master_col, true, true);
+  Bytes out = {kPtgExp};
+  Put16(out, master_row);
+  Put16(out, master_col);
+  return out;
 }
 
 Bytes IntToken(int16_t value) {
@@ -90,16 +121,21 @@ Bytes FormulaRecord(uint16_t row, uint16_t col, double cached,
   return payload;
 }
 
-// SHRFMLA ([MS-XLS] §2.4.232): ref8 + cce + rgce. The ref8 range uses
-// zero-based, inclusive endpoints.
+// SHRFMLA ([MS-XLS] §2.4.260): refU (6) + reserved (1) + cUse (1) + cce (2) +
+// rgce. The refU range uses zero-based, inclusive endpoints and one-byte
+// columns; cUse counts the cells that actually use the shared formula.
 Bytes SharedFmlaRecord(uint16_t row_first, uint16_t row_last,
                        uint16_t col_first, uint16_t col_last,
                        const Bytes& rgce) {
   Bytes payload;
   Put16(payload, row_first);
   Put16(payload, row_last);
-  Put16(payload, col_first);
-  Put16(payload, col_last);
+  payload.push_back(static_cast<uint8_t>(col_first));
+  payload.push_back(static_cast<uint8_t>(col_last));
+  payload.push_back(0x00);  // reserved
+  const uint32_t rows = static_cast<uint32_t>(row_last - row_first) + 1;
+  const uint32_t cols = static_cast<uint32_t>(col_last - col_first) + 1;
+  payload.push_back(static_cast<uint8_t>(rows * cols));  // cUse
   Put16(payload, static_cast<uint16_t>(rgce.size()));
   payload.insert(payload.end(), rgce.begin(), rgce.end());
   return payload;
@@ -193,6 +229,106 @@ TEST(M3SharedTest, ShiftsBothAxesAcrossAColumnRange) {
   EXPECT_EQ(member->text, "B3");
 }
 
+TEST(M3SharedTest, RealShrFmlaLayoutResolvesOffsetReferences) {
+  // SHRFMLA bytes as a real BIFF8 writer emits them: refU rows 2..9, column
+  // A, reserved (1), cUse (1), cce (9), then ptgRefN(-1, 0) + 45 + ptgAdd.
+  // For master A2 this is A1+45; member A3 must become A2+45.
+  const Bytes rgce = {kPtgRefN, 0xFF, 0xFF, 0x00, 0xC0, 0x1E, 0x2D, 0x00, 0x03};
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(1, 0, 45.0, ExpToken(1, 0)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 8, 0, 0, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(2, 0, 46.0, ExpToken(1, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* master = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(master, nullptr);
+  EXPECT_EQ(master->text, "(A1+45)");
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "(A2+45)");
+  EXPECT_TRUE(sheet->warnings.empty());
+}
+
+TEST(M3SharedTest, RefNTokenResolvesNegativeOffsetsFromMaster) {
+  // Master C2 references B1 through offsets (-1, -1); member D3 is one row
+  // down and one column right, so the same offsets point at C2.
+  Bytes rgce = RefNToken(0xFFFF, -1);
+  const Bytes one = IntToken(1);
+  rgce.insert(rgce.end(), one.begin(), one.end());
+  rgce.push_back(kPtgAdd);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(1, 2, 2.0, ExpToken(1, 2)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 2, 3, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(2, 3, 3.0, ExpToken(1, 2)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* master = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(master, nullptr);
+  EXPECT_EQ(master->text, "(B1+1)");
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "(C2+1)");
+}
+
+TEST(M3SharedTest, AreaNTokenResolvesNegativeOffsetsFromMaster) {
+  // Master C2 holds the area B1:C1 as offsets (-1..0); member D3 shifts it to
+  // C2:D2.
+  const Bytes rgce = AreaNToken(0xFFFF, 0xFFFF, -1, 0);
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(1, 2, 1.0, ExpToken(1, 2)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(1, 2, 2, 3, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(2, 3, 1.0, ExpToken(1, 2)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* master = std::get_if<model::FormulaText>(&sheet->cells[0].value);
+  ASSERT_NE(master, nullptr);
+  EXPECT_EQ(master->text, "B1:C1");
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "C2:D2");
+}
+
+TEST(M3SharedTest, ShiftOutsideTheColumnGridFallsBackToCachedValue) {
+  // Master A1 references column E; the member at IV1 (column 255) would land
+  // on column 259, which is outside the BIFF8 grid. The member keeps only its
+  // cached value instead of an invalid reference.
+  const Bytes rgce = RefToken(kPtgRefV, 0, 4, true, true);  // E1
+
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, ExpToken(0, 0)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 0, 0, 255, rgce));
+  test::Rec(body, kRecFormula, FormulaRecord(0, 255, 9.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_TRUE(member->text.empty());
+  EXPECT_EQ(member->result_kind, model::FormulaText::ResultKind::kNumber);
+  EXPECT_DOUBLE_EQ(member->number_value, 9.0);
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("shared formula"), std::string::npos)
+      << sheet->warnings[0];
+}
+
 TEST(M3SharedTest, MissingDefinitionKeepsCachedValueWithoutFormula) {
   // ptgExp points at F6, but the substream carries no SHRFMLA for it. The
   // master reference must not become this cell's <f>: only the cached value
@@ -238,7 +374,7 @@ TEST(M3SharedTest, DefinitionAfterMemberStillResolves) {
 
 TEST(M3SharedTest, MemberOutsideDefinitionRangeFallsBack) {
   // The definition covers A1:A2, but the member at A5 points at the master:
-  // the ref8 range wins, so the member keeps only its cached value.
+  // the refU range wins, so the member keeps only its cached value.
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(42)));
@@ -300,7 +436,8 @@ TEST(M3SharedTest, SharedFmlaRgceTruncatedIsError) {
   test::Rec(body, kRecBof, test::SheetBof());
   test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(1)));
   Bytes payload = SharedFmlaRecord(0, 1, 0, 0, IntToken(1));
-  // cce sits after the 8-byte ref8; claim more bytes than the record holds.
+  // cce sits after refU (6) + reserved (1) + cUse (1); claim more bytes than
+  // the record holds.
   payload[8] = 0xFF;
   payload[9] = 0x00;
   test::Rec(body, kRecSharedFmla, payload);
