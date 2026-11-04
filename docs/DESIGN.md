@@ -162,7 +162,11 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   parked members with its expression verbatim; STRING 0x0207 completes
   string-cache FORMULAs. Cached string/bool/error results render as
   `<c t="str"/"b"/"e">` + `<v>` pairs (`tests/m3_xlsx_test.cc`). A member
-  with no definition keeps the master reference and records a warning.
+  with no definition keeps only the cached value and records a warning.
+  RgceLocRel halves (ptgRefN/ptgAreaN) carry signed offsets that are
+  resolved against each member cell, with column offsets bounded to
+  -255..255 per [MS-XLS] §2.5.198.44; an out-of-domain offset keeps the
+  cached value.
   End-to-end coverage: `M3EndToEndTest` builds a real CFB workbook and
   asserts the converted sheet XML.
 
