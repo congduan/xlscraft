@@ -522,6 +522,73 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
   return cell;
 }
 
+std::expected<FormulaNode, FormulaError> RelocateFormula(
+    const FormulaNode& node, int32_t row_delta, int32_t col_delta) {
+  FormulaNode out;
+  out.token = node.token;
+  if (auto* ref = std::get_if<FormulaRef>(&out.token)) {
+    auto shift = [&](uint16_t* value, int32_t delta, uint32_t limit,
+                     const char* what) -> std::expected<void, FormulaError> {
+      const int32_t moved = static_cast<int32_t>(*value) + delta;
+      if (moved < 0 || static_cast<uint32_t>(moved) > limit) {
+        return std::unexpected(FormulaError{
+            std::string("shared formula ") + what + " is outside the grid"});
+      }
+      *value = static_cast<uint16_t>(moved);
+      return {};
+    };
+    if (ref->cell.row_relative) {
+      auto moved = shift(&ref->cell.row, row_delta, 0xFFFF, "row");
+      if (!moved) {
+        return std::unexpected(std::move(moved.error()));
+      }
+    }
+    if (ref->cell.col_relative) {
+      auto moved = shift(&ref->cell.col, col_delta, 0x3FFF, "column");
+      if (!moved) {
+        return std::unexpected(std::move(moved.error()));
+      }
+    }
+  } else if (auto* area = std::get_if<FormulaArea>(&out.token)) {
+    auto shift_part = [&](RefPart* part) -> std::expected<void, FormulaError> {
+      const int32_t row = static_cast<int32_t>(part->row_relative
+                                                   ? part->row + row_delta
+                                                   : part->row);
+      const int32_t col = static_cast<int32_t>(part->col_relative
+                                                   ? part->col + col_delta
+                                                   : part->col);
+      if (row < 0 || row > 0xFFFF) {
+        return std::unexpected(
+            FormulaError{"shared formula row is outside the grid"});
+      }
+      if (col < 0 || col > 0x3FFF) {
+        return std::unexpected(
+            FormulaError{"shared formula column is outside the grid"});
+      }
+      part->row = static_cast<uint16_t>(row);
+      part->col = static_cast<uint16_t>(col);
+      return {};
+    };
+    auto first = shift_part(&area->first);
+    if (!first) {
+      return std::unexpected(std::move(first.error()));
+    }
+    auto last = shift_part(&area->last);
+    if (!last) {
+      return std::unexpected(std::move(last.error()));
+    }
+  }
+  out.operands.reserve(node.operands.size());
+  for (const FormulaNode& operand : node.operands) {
+    auto relocated = RelocateFormula(operand, row_delta, col_delta);
+    if (!relocated) {
+      return std::unexpected(std::move(relocated.error()));
+    }
+    out.operands.push_back(std::move(*relocated));
+  }
+  return out;
+}
+
 std::expected<std::string, FormulaError> FormulaToText(
     const FormulaNode& node) {
   auto child = [&node](size_t i) -> std::expected<std::string, FormulaError> {

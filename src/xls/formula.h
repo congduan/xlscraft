@@ -139,6 +139,13 @@ std::expected<FormulaCell, FormulaError> ParseFormula(
 // infix operators, Excel function names).
 std::expected<std::string, FormulaError> FormulaToText(const FormulaNode& node);
 
+// Rewrites every relative reference half by the given offset, which is how a
+// shared-formula member's expression is derived from its master's (ptgExp,
+// [MS-XLS] §2.5.198.114). Absolute halves are copied unchanged. A shift that
+// leaves the addressable grid is an error.
+std::expected<FormulaNode, FormulaError> RelocateFormula(
+    const FormulaNode& node, int32_t row_delta, int32_t col_delta);
+
 // Parses a raw RPN token stream (the rgce of a FORMULA record). Exposed for
 // tests; ParseFormula drives it.
 std::expected<FormulaNode, FormulaError> ParseRpnTokens(base::Bytes rgce);

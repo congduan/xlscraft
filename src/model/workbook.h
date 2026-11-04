@@ -201,6 +201,9 @@ struct SheetEntry {
   std::vector<ColumnInfo> columns;  // ColInfo records in record order
   std::vector<RowInfo> rows;        // Row records in record order
   std::vector<MergeRange> merges;   // MergeCells ranges in record order
+  // Non-fatal conditions met while decoding this sheet, in stream order. The
+  // CLI surfaces them on stderr; a conversion still produces a package.
+  std::vector<std::string> warnings;
   std::optional<uint16_t> default_col_width;           // DefColWidth, chars
   std::optional<DefaultRowHeight> default_row_height;  // DefaultRowHeight
 };

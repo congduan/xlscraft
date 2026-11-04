@@ -300,16 +300,34 @@ constexpr size_t kArrayHeaderSize = 12;
 constexpr size_t kArrayCceOffset = 10;
 constexpr size_t kArrayRgceOffset = 12;
 
-// Shared-formula state within one worksheet substream: the FORMULA cell
-// whose rgce is a single ptgExp ([MS-XLS] §2.5.198.114) or that waits for a
-// STRING cached value ([MS-XLS] §2.4.207), parked until the completing
-// record arrives.
+// SHRFMLA ([MS-XLS] §2.4.232) state: the definition's ref8 range, the master
+// cell whose FORMULA record immediately precedes the record, and the shared
+// expression. Members (FORMULA with a lone ptgExp) are relocated from the
+// master's address.
+struct SharedDefinition {
+  uint16_t row_first = 0;
+  uint16_t row_last = 0;
+  uint16_t col_first = 0;
+  uint16_t col_last = 0;
+  uint16_t master_row = 0;
+  uint16_t master_col = 0;
+  FormulaNode expression;
+};
+
+// Formula state within one worksheet substream.
+//
+// A shared/array member (FORMULA whose rgce is a single ptgExp) usually
+// follows its definition, so it resolves immediately; when it does not, it
+// parks in `unresolved` until a later ARRAY/SHRFMLA record arrives. A FORMULA
+// with a string cache waits for the STRING record that MUST follow it.
 struct FormulaState {
-  FormulaCell pending;
-  bool has_pending = false;
-  // True when `pending` waits for a STRING record (string cache kind) rather
-  // than a SHRFMLA/ARRAY shared expression.
-  bool wants_string = false;
+  FormulaCell string_pending;
+  bool has_string_pending = false;
+  // Most recent FORMULA, which the following SHRFMLA takes as its master.
+  FormulaCell last_formula;
+  bool has_last_formula = false;
+  std::vector<FormulaCell> unresolved;
+  std::vector<SharedDefinition> shared;
 };
 
 // One parsed ARRAY record: the range the array formula covers plus its
@@ -329,73 +347,135 @@ bool ArrayCovers(const ArrayDefinition& array, uint16_t row, uint16_t col) {
          col >= array.col_first && col <= array.col_last;
 }
 
-std::expected<model::Cell, Error> ParseFormulaCell(const Record& rec,
-                                                   FormulaState& state) {
-  auto cell = ReadCellHeader(rec.data, kFormulaHeaderSize, "FORMULA");
-  if (!cell) {
-    return cell;
+// A1-style cell name for warning text (zero-based inputs).
+std::string CellName(uint16_t row, uint16_t col) {
+  std::string name;
+  uint32_t value = col;
+  for (;;) {
+    name.insert(name.begin(), static_cast<char>('A' + value % 26));
+    if (value < 26) {
+      break;
+    }
+    value = value / 26 - 1;
   }
-  auto formula = ParseFormula(rec.data, {});
-  if (!formula) {
-    return std::unexpected(Error{"FORMULA: " + formula.error().message});
-  }
-  // A ptgExp-only rgce marks a shared-formula member ([MS-XLS] §2.5.198.114):
-  // the expression lives in a SHRFMLA record, or an ARRAY record's shared
-  // definition when the cell belongs to an array formula, that follows.
-  if (std::holds_alternative<FormulaExp>(formula->expression.token)) {
-    state.pending = std::move(*formula);
-    state.has_pending = true;
-    state.wants_string = false;
-    return cell;  // no model::Cell yet
-  }
-  // A string cache ([MS-XLS] §2.5.267 type 3) parks the cell too: the cached
-  // text arrives in the STRING record that follows the FORMULA.
-  if (formula->result_kind == FormulaCell::ResultKind::kString) {
-    state.pending = std::move(*formula);
-    state.has_pending = true;
-    state.wants_string = true;
-    return cell;  // no model::Cell yet
-  }
-  cell->value = ToFormulaText(std::move(*formula));
+  return name + std::to_string(row + 1);
+}
+
+model::Cell MaterializeFormula(FormulaCell formula) {
+  model::Cell cell;
+  cell.row = formula.row;
+  cell.col = formula.col;
+  cell.xf_index = formula.xf_index;
+  cell.value = ToFormulaText(std::move(formula));
   return cell;
 }
 
-// Completes a parked ptgExp FORMULA from an ARRAY definition whose ref8
-// range covers the parked cell ([MS-XLS] §2.4.19): array-formula members
-// share the ARRAY expression instead of waiting for a SHRFMLA. nullopt when
-// no ARRAY covers the cell.
-std::optional<model::Cell> ExpandFromArray(
-    FormulaState& state, const std::vector<ArrayDefinition>& arrays) {
-  if (!state.has_pending || state.wants_string) {
-    return std::nullopt;
-  }
-  const auto* exp = std::get_if<FormulaExp>(&state.pending.expression.token);
+// Replaces a member's lone ptgExp with the concrete expression from a
+// matching SHRFMLA definition (relocated to the member's address) or from a
+// covering ARRAY range (used verbatim). Returns false when neither applies,
+// leaving the ptgExp placeholder in the expression.
+bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
+                             const std::vector<ArrayDefinition>& arrays) {
+  const auto* exp = std::get_if<FormulaExp>(&member->expression.token);
   if (exp == nullptr) {
-    return std::nullopt;
+    return false;
+  }
+  for (const SharedDefinition& definition : state.shared) {
+    if (exp->cell.row != definition.master_row ||
+        exp->cell.col != definition.master_col) {
+      continue;
+    }
+    auto relocated = RelocateFormula(
+        definition.expression,
+        static_cast<int32_t>(member->row) -
+            static_cast<int32_t>(definition.master_row),
+        static_cast<int32_t>(member->col) -
+            static_cast<int32_t>(definition.master_col));
+    if (!relocated) {
+      return false;
+    }
+    member->expression = std::move(*relocated);
+    return true;
   }
   for (const ArrayDefinition& array : arrays) {
     if (!ArrayCovers(array, exp->cell.row, exp->cell.col)) {
       continue;
     }
-    FormulaCell formula = std::move(state.pending);
-    state.has_pending = false;
-    formula.expression = array.expression;  // copy: members share it
-    model::Cell cell;
-    cell.row = formula.row;
-    cell.col = formula.col;
-    cell.xf_index = formula.xf_index;
-    cell.value = ToFormulaText(std::move(formula));
-    return cell;
+    member->expression = array.expression;  // members share it verbatim
+    return true;
   }
-  return std::nullopt;
+  return false;
+}
+
+// Retries every parked member against the definitions collected so far,
+// appending the ones that now resolve in submission order.
+void ResolvePendingMembers(FormulaState& state,
+                           const std::vector<ArrayDefinition>& arrays,
+                           std::vector<model::Cell>& cells) {
+  auto member = state.unresolved.begin();
+  while (member != state.unresolved.end()) {
+    if (!ResolveMemberExpression(&*member, state, arrays)) {
+      ++member;
+      continue;
+    }
+    cells.push_back(MaterializeFormula(std::move(*member)));
+    member = state.unresolved.erase(member);
+  }
+}
+
+// Returns the decoded cell, or nullopt while the FORMULA is parked (awaiting
+// a STRING record or a definition for its ptgExp).
+std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
+    const Record& rec, FormulaState& state,
+    const std::vector<ArrayDefinition>& arrays) {
+  auto cell = ReadCellHeader(rec.data, kFormulaHeaderSize, "FORMULA");
+  if (!cell) {
+    return std::unexpected(std::move(cell.error()));
+  }
+  auto formula = ParseFormula(rec.data, {});
+  if (!formula) {
+    return std::unexpected(Error{"FORMULA: " + formula.error().message});
+  }
+  state.last_formula = *formula;
+  state.has_last_formula = true;
+
+  // A lone ptgExp ([MS-XLS] §2.5.198.114) marks a shared-formula member or
+  // an array-formula member: the expression lives in the SHRFMLA or ARRAY
+  // record that defines the range.
+  const bool is_member =
+      std::holds_alternative<FormulaExp>(formula->expression.token);
+  if (is_member) {
+    if (formula->result_kind == FormulaCell::ResultKind::kString) {
+      // A string cache still needs the following STRING record; attach the
+      // definition now so the completed cell carries the relocated text.
+      ResolveMemberExpression(&*formula, state, arrays);
+      state.string_pending = std::move(*formula);
+      state.has_string_pending = true;
+      return std::nullopt;
+    }
+    if (ResolveMemberExpression(&*formula, state, arrays)) {
+      return std::optional<model::Cell>{MaterializeFormula(std::move(*formula))};
+    }
+    state.unresolved.push_back(std::move(*formula));
+    return std::nullopt;
+  }
+  // A string cache ([MS-XLS] §2.5.267 type 3) parks the cell too: the cached
+  // text arrives in the STRING record that follows the FORMULA.
+  if (formula->result_kind == FormulaCell::ResultKind::kString) {
+    state.string_pending = std::move(*formula);
+    state.has_string_pending = true;
+    return std::nullopt;
+  }
+  return std::optional<model::Cell>{MaterializeFormula(std::move(*formula))};
 }
 
 // Completes a parked string-cache FORMULA with the cached text from its
 // STRING record ([MS-XLS] §2.4.207). A STRING without a parked FORMULA is a
 // corruption error: per §2.4.207 the record MUST follow such a FORMULA.
-std::expected<model::Cell, Error> CompleteStringFormula(const Record& rec,
-                                                        FormulaState& state) {
-  if (!state.has_pending || !state.wants_string) {
+std::expected<model::Cell, Error> CompleteStringFormula(
+    const Record& rec, FormulaState& state,
+    std::vector<std::string>& warnings) {
+  if (!state.has_string_pending) {
     return std::unexpected(
         Error{"STRING arrives without a preceding string-cache FORMULA"});
   }
@@ -411,17 +491,16 @@ std::expected<model::Cell, Error> CompleteStringFormula(const Record& rec,
     return std::unexpected(Error{"STRING characters out of bounds"});
   }
   const Bytes chars = rec.data.subspan(kStringCharsOffset, char_bytes);
-  FormulaCell formula = std::move(state.pending);
-  state.has_pending = false;
-  state.wants_string = false;
+  FormulaCell formula = std::move(state.string_pending);
+  state.has_string_pending = false;
   formula.string_value =
       high_byte ? detail::Utf16BytesToUtf8(chars) : detail::Latin1ToUtf8(chars);
-  model::Cell cell;
-  cell.row = formula.row;
-  cell.col = formula.col;
-  cell.xf_index = formula.xf_index;
-  cell.value = ToFormulaText(std::move(formula));
-  return cell;
+  if (std::holds_alternative<FormulaExp>(formula.expression.token)) {
+    warnings.push_back("shared formula at " + CellName(formula.row, formula.col) +
+                       " has no definition; wrote its master reference as the "
+                       "formula text");
+  }
+  return MaterializeFormula(std::move(formula));
 }
 
 // Parses one ARRAY record ([MS-XLS] §2.4.19) into the substream's array
@@ -438,6 +517,10 @@ std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
   if (array.row_first > array.row_last || array.col_first > array.col_last) {
     return std::unexpected(Error{"ARRAY range is inverted"});
   }
+  if (array.col_first > kMaxCol || array.col_last > kMaxCol) {
+    return std::unexpected(
+        Error{"ARRAY column is outside the BIFF8 grid"});
+  }
   const uint16_t cce = base::U16(rec.data, kArrayCceOffset);
   if (rec.data.size() - kArrayRgceOffset < cce) {
     return std::unexpected(Error{"ARRAY rgce is truncated"});
@@ -450,17 +533,32 @@ std::expected<ArrayDefinition, Error> ParseArray(const Record& rec) {
   return array;
 }
 
-// Completes a shared-formula member with the expression from its SHRFMLA
-// record. A SHRFMLA without a parked FORMULA is a corruption error: per
-// §2.4.232 the record MUST follow a FORMULA.
-std::expected<model::Cell, Error> ExpandSharedFormula(const Record& rec,
-                                                      FormulaState& state) {
-  if (!state.has_pending) {
+// Registers a SHRFMLA ([MS-XLS] §2.4.232) definition. The record MUST follow
+// the master FORMULA ([MS-XLS] §2.4.232), whose cell is the definition's
+// origin; the ref8 range only bounds which cells may be members. Members
+// parked before this record resolve here.
+std::expected<void, Error> AppendSharedFmla(
+    const Record& rec, FormulaState& state,
+    const std::vector<ArrayDefinition>& arrays, std::vector<model::Cell>& cells) {
+  if (!state.has_last_formula) {
     return std::unexpected(
         Error{"SHRFMLA arrives without a preceding FORMULA record"});
   }
   if (rec.data.size() < kSharedFmlaHeaderSize) {
     return std::unexpected(Error{"SHRFMLA record too short"});
+  }
+  SharedDefinition definition;
+  definition.row_first = base::U16(rec.data, kRef8RowFirstOffset);
+  definition.row_last = base::U16(rec.data, kRef8RowLastOffset);
+  definition.col_first = base::U16(rec.data, kRef8ColFirstOffset);
+  definition.col_last = base::U16(rec.data, kRef8ColLastOffset);
+  if (definition.row_first > definition.row_last ||
+      definition.col_first > definition.col_last) {
+    return std::unexpected(Error{"SHRFMLA range is inverted"});
+  }
+  if (definition.col_first > kMaxCol || definition.col_last > kMaxCol) {
+    return std::unexpected(
+        Error{"SHRFMLA column is outside the BIFF8 grid"});
   }
   const uint16_t cce = base::U16(rec.data, kSharedFmlaCceOffset);
   if (rec.data.size() - kSharedFmlaRgceOffset < cce) {
@@ -471,16 +569,14 @@ std::expected<model::Cell, Error> ExpandSharedFormula(const Record& rec,
   if (!expression) {
     return std::unexpected(Error{"SHRFMLA: " + expression.error().message});
   }
-  FormulaCell formula = std::move(state.pending);
-  state.has_pending = false;
-  formula.expression = std::move(*expression);
-  model::Cell cell;
-  cell.row = formula.row;
-  cell.col = formula.col;
-  cell.xf_index = formula.xf_index;
-  cell.value = ToFormulaText(std::move(formula));
-  return cell;
+  definition.master_row = state.last_formula.row;
+  definition.master_col = state.last_formula.col;
+  definition.expression = std::move(*expression);
+  state.shared.push_back(std::move(definition));
+  ResolvePendingMembers(state, arrays, cells);
+  return {};
 }
+
 
 // RkNumber ([MS-XLS] §2.5.217): bit 0 divides the decoded value by 100;
 // bit 1 selects a signed 30-bit integer, otherwise the 30 bits are the most
@@ -730,7 +826,8 @@ std::expected<std::vector<model::MergeRange>, Error> ParseMergeCells(
 
 std::expected<void, Error> AppendCells(
     const Record& rec, std::vector<model::Cell>& cells,
-    FormulaState& formula_state, const std::vector<ArrayDefinition>& arrays) {
+    FormulaState& formula_state, const std::vector<ArrayDefinition>& arrays,
+    std::vector<std::string>& warnings) {
   switch (rec.id) {
     case kRecLabelSst: {
       auto cell = ParseLabelSst(rec);
@@ -799,25 +896,19 @@ std::expected<void, Error> AppendCells(
       return {};
     }
     case kRecFormula: {
-      auto cell = ParseFormulaCell(rec, formula_state);
+      auto cell = ParseFormulaCell(rec, formula_state, arrays);
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }
-      // A shared-formula member (rgce = ptgExp) parks in the formula state
-      // and is appended when its ARRAY or SHRFMLA record arrives. A member
-      // covered by an already-seen ARRAY completes immediately.
-      if (formula_state.has_pending) {
-        auto member = ExpandFromArray(formula_state, arrays);
-        if (member.has_value()) {
-          cells.push_back(std::move(*member));
-        }
-        return {};
+      // A shared/array member that already found its definition yields a
+      // cell; one still waiting stays parked in the formula state.
+      if (cell->has_value()) {
+        cells.push_back(std::move(**cell));
       }
-      cells.push_back(std::move(*cell));
       return {};
     }
     case kRecString: {
-      auto cell = CompleteStringFormula(rec, formula_state);
+      auto cell = CompleteStringFormula(rec, formula_state, warnings);
       if (!cell) {
         return std::unexpected(std::move(cell.error()));
       }
@@ -825,11 +916,11 @@ std::expected<void, Error> AppendCells(
       return {};
     }
     case kRecSharedFmla: {
-      auto cell = ExpandSharedFormula(rec, formula_state);
-      if (!cell) {
-        return std::unexpected(std::move(cell.error()));
+      auto appended =
+          AppendSharedFmla(rec, formula_state, arrays, cells);
+      if (!appended) {
+        return std::unexpected(std::move(appended.error()));
       }
-      cells.push_back(std::move(*cell));
       return {};
     }
     default:
@@ -851,13 +942,10 @@ std::expected<void, Error> AppendSheetRecord(
       if (!array) {
         return std::unexpected(std::move(array.error()));
       }
-      // A ptgExp FORMULA parked by an earlier record may already be covered
-      // by this ARRAY (the ARRAY can precede or follow the master FORMULA).
-      auto member = ExpandFromArray(formula_state, arrays);
-      if (member.has_value()) {
-        sheet.cells.push_back(std::move(*member));
-      }
+      // Parked members may be covered by this ARRAY; register it before the
+      // retry so the new definition participates.
       arrays.push_back(std::move(*array));
+      ResolvePendingMembers(formula_state, arrays, sheet.cells);
       return {};
     }
     case kRecColInfo: {
@@ -909,7 +997,8 @@ std::expected<void, Error> AppendSheetRecord(
       return {};
     }
     default:
-      return AppendCells(rec, sheet.cells, formula_state, arrays);
+      return AppendCells(rec, sheet.cells, formula_state, arrays,
+                         sheet.warnings);
   }
 }
 
@@ -972,6 +1061,22 @@ std::expected<SheetData, Error> ParseSheet(Bytes stream, uint32_t offset) {
     if (!appended) {
       return std::unexpected(std::move(appended.error()));
     }
+  }
+  // Members whose definition never arrived (missing SHRFMLA, or a ptgExp
+  // that points outside this sheet) still produce a cell: the ptgExp target
+  // is written as the formula text and a warning records the degradation.
+  ResolvePendingMembers(formula_state, arrays, sheet.cells);
+  for (FormulaCell& member : formula_state.unresolved) {
+    const auto* exp = std::get_if<FormulaExp>(&member.expression.token);
+    std::string master;
+    if (exp != nullptr) {
+      master = CellName(exp->cell.row, exp->cell.col);
+    }
+    sheet.warnings.push_back(
+        "shared formula at " + CellName(member.row, member.col) +
+        " could not be resolved from a definition; wrote master reference '" +
+        master + "' as the formula text");
+    sheet.cells.push_back(MaterializeFormula(std::move(member)));
   }
   return sheet;
 }

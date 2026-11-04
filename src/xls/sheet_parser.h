@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "base/binary.h"
@@ -35,6 +36,9 @@ struct SheetData {
   std::vector<model::ColumnInfo> columns;
   std::vector<model::RowInfo> rows;
   std::vector<model::MergeRange> merges;
+  // Non-fatal decode degradations (for example an unresolved shared-formula
+  // member); the conversion still produces a sheet.
+  std::vector<std::string> warnings;
   std::optional<uint16_t> default_col_width;
   std::optional<model::DefaultRowHeight> default_row_height;
 };
