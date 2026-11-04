@@ -306,3 +306,63 @@ parked FORMULA.
 
 **Plan:** revisit with the corpus parity gate.
 
+## Sheet views and print layout (M4 batch B, 2026-11-04)
+
+### Index is validated but not used for addressing
+
+The Index record (0x020B, [MS-XLS] §2.4.144) is checked for its 16-byte
+header, a 4-byte-aligned `rgibRw` array and a `rwMac`/`rwMic` range, and its
+row range and DBCell count are kept in `model::SheetIndex`. The file pointers
+themselves are not dereferenced: cell lookup stays a linear record walk, so a
+corrupt DBCell position cannot break parsing but also buys no speedup.
+
+**Plan:** use the Index as an addressing hint only if profiling demands it.
+
+### Guts is skipped
+
+Guts (0x0080, §2.4.135) carries outline gutter sizes and row/column outline
+levels. SpreadsheetML has no direct gutter-size attribute, and outline levels
+are not mapped in this batch, so the record is registered as skipped.
+
+**Plan:** map outline levels to `<row outlineLevel>` / `<col outlineLevel>`
+when outline support is scheduled.
+
+### WINDOW2 scroll origin and wScaleNormal are dropped
+
+Window2 also carries `rwTop`/`colLeft` (the top-left visible cell of the
+window) and `wScaleNormal` (normal-view zoom). The converter uses Pane for
+pane splits and Scl for zoom; the scroll origin and `wScaleNormal` are ignored.
+When a stream has `wScaleNormal` but no Scl, no `zoomScale` is written.
+
+**Plan:** fall back to `wScaleNormal` if corpus files omit Scl.
+
+### Not every print record is mapped
+
+This batch maps Setup (orientation/paper/scale and the header/footer margins),
+Header, Footer, the four margin records and the two explicit break records.
+PrintGrid (0x002B), PrintRowCol (0x002A), HCenter/VCenter (0x0083/0x0084),
+PrintSize (0x0033), `iFitWidth`/`iFitHeight`, print resolution, copy count and
+page start are not emitted. Automatic page breaks are never computed; only
+explicit breaks survive.
+
+**Plan:** add these when a corpus comparison shows visible differences.
+
+### Setup orientation follows the fNoPls/fNoOrient rules literally
+
+When `fNoPls` is set, paper size and scale are undefined and `fPortrait` is
+ambiguous, so no `paperSize`, `scale` or (unless `fNoOrient` is set)
+`orientation` attribute is written. A producer that sets `fNoPls` while still
+storing a meaningful `fPortrait` therefore loses the orientation.
+
+**Plan:** relax to reading `fPortrait` whenever `fNoOrient` is clear if real
+files show the pattern.
+
+### Header/footer ampersand commands pass through verbatim
+
+BIFF header/footer text uses `&L`/`&C`/`&R`, `&P`, font and style toggles.
+SpreadsheetML uses the same command syntax, so the text is copied into
+`<oddHeader>`/`<oddFooter>` unchanged. BIFF-specific commands with no
+SpreadsheetML counterpart are not rewritten or removed.
+
+**Plan:** strip unsupported commands if a consumer rejects them.
+

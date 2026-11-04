@@ -92,6 +92,36 @@ Every implemented record has a `kRecXxx` constant in
 | Adjacent MergeCells records accumulate | 0x00E5 | §2.4.168 | ✅ | `AccumulatesAdjacentMergeRecords` |
 | `<mergeCells count><mergeCell ref="A1:B2">` after `sheetData` | — | ECMA-376 §18.3.1.55 | ✅ | `WritesMergeCellsAfterSheetData`, `WritesMultipleMergeRanges`, `ConvertsMergedWorkbookEndToEnd` |
 
+## Calculation settings (M4 batch B)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| CalcCount → `iterateCount` | 0x000C | §2.4.31 | ✅ | `M4CalcTest.DecodesCalcSettings` |
+| CalcMode → `calcMode` (manual/auto/autoNoTable) | 0x000D | §2.4.32 | ✅ | `DecodesCalcSettings`, `RejectsUnknownCalcMode` |
+| CalcPrecision → `fullPrecision` | 0x000E | §2.4.33 | ✅ | `DecodesCalcSettings` |
+| CalcRefMode → `refMode` (A1/R1C1) | 0x000F | §2.4.34 | ✅ | `DecodesCalcSettings` |
+| CalcDelta → `iterateDelta` | 0x0010 | §2.4.35 | ✅ | `DecodesCalcSettings` |
+| CalcIter → `iterate` | 0x0011 | §2.4.36 | ✅ | `DecodesCalcSettings` |
+| `<calcPr>` in `xl/workbook.xml` | — | ECMA-376 §18.2.1 | ✅ | `WritesCalcPrFromSettings`, `OmitsCalcPrWithoutCalcRecords` |
+
+## Sheet structure and page layout (M4 batch B)
+
+| Record / feature | Id | Spec | Status | Test / notes |
+| --- | --- | --- | --- | --- |
+| Index — structural presence validation | 0x020B | §2.4.144 | ◐ | `M4IndexTest.IndexRecordIsValidated`, `IndexTooShortIsError`, `IndexInvertedRowRangeIsError`; DBCell positions are not used for addressing (KNOWN-SIMPLIFICATIONS) |
+| Window2 — `fDspGridRt`/`fDspRwColRt`/`fFrozenRt`/`fFrozenNoSplit` | 0x023E | §2.4.346 | ✅ | `M4SheetViewTest.DecodesWindow2VisibilityFlags`, `DecodesFrozenPane`; `Window2TooShortIsError`, `FrozenNoSplitWithoutFrozenIsError` |
+| Pane — x/y/rwTop/colLeft/pnnAcct | 0x0041 | §2.4.189 | ✅ | `DecodesFrozenPane`, `DecodesAndWritesSplitPane`; `PaneTooShortIsError` |
+| Scl — nscl/dscl zoom → `zoomScale` | 0x00A0 | §2.4.247 | ✅ | `DecodesZoomFromScl`, `RejectsSclWithZeroDenominator` |
+| Setup — `fPortrait`/`iPaperSize`/`iScale` | 0x00A1 | §2.4.257 | ✅ | `M4PageSetupTest.DecodesPortraitSetup`, `DecodesLandscapeSetup`, `NoPrinterSettingsLeavesPaperAndScaleUndefined`, `NoOrientForcesPortrait`; `SetupTooShortIsError` |
+| Header / Footer → `<headerFooter>` | 0x0014 / 0x0015 | §2.4.136 / §2.4.124 | ✅ | `M4HeaderFooterTest.DecodesHeaderAndFooter`, `DecodesUtf16Header`; `HeaderCharactersPastEndIsError` |
+| LeftMargin / RightMargin / TopMargin / BottomMargin → `<pageMargins>` | 0x0026-0x0029 | §2.4.165/.226/.339/.26 | ✅ | `M4MarginsTest.DecodesAndWritesPageMargins`; `MarginTooShortIsError` |
+| Setup `numHdr`/`numFtr` → `pageMargins/@header`/`@footer` | 0x00A1 | §2.4.257 | ✅ | `DecodesAndWritesPageMargins` |
+| VerticalPageBreaks → `<colBreaks>` | 0x0018 | §2.4.343 | ✅ | `M4PageBreaksTest.DecodesAndWritesColumnBreaks` |
+| HorizontalPageBreaks → `<rowBreaks>` | 0x001B | §2.4.142 | ✅ | `DecodesAndWritesRowBreaks`, `TruncatedBreakArrayIsError` |
+| Guts — registered as skipped | 0x0080 | §2.4.135 | ◐ | `M4GutsTest.GutsRecordIsSkipped` (outline gutters have no SpreadsheetML counterpart) |
+| `<sheetViews>`/`<sheetView>`/`<pane>` element order and attributes | — | ECMA-376 §18.3.1.96 | ✅ | `WritesSheetViewFlags`, `DecodesFrozenPane`, `DecodesAndWritesSplitPane`, `DecodesZoomFromScl` |
+| Print/page element sequence after `<sheetData>` | — | ECMA-376 §18.3.1 | ✅ | `M4SheetTest.OrdersPrintElementsAfterSheetData` |
+
 ## Formulas (M3)
 
 | Record / feature | Id | Spec | Status | Test / notes |
@@ -143,7 +173,10 @@ workbook carries style records. M2 batch 3 adds `t="inlineStr"` cells for
 `MulBlank` records. M2 batch 4 adds `sheetFormatPr`, `<cols>` and row
 attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 `DefColWidth` and `DefaultRowHeight`. M2 batch 5 adds `<mergeCells>` /
-`<mergeCell ref>` after `<sheetData>` from `MergeCells`.
+`<mergeCell ref>` after `<sheetData>` from `MergeCells`. M4 batch B adds
+`<calcPr>` to `xl/workbook.xml`, and `<sheetViews>`/`<pane>`, `<pageMargins>`,
+`<pageSetup>`, `<headerFooter>`, `<rowBreaks>` and `<colBreaks>` to the sheet
+part.
 
 ## Robustness cases
 
@@ -191,6 +224,14 @@ attributes (`ht`, `customHeight`, `hidden`) from `ColInfo`, `Row`,
 | STRING without a parked FORMULA / STRING characters past the record | `M3SheetFormulaTest.StringWithoutPendingFormulaIsError`, `StringTruncatedCharactersAreError` |
 | ARRAY header too short / cce past the record / inverted range | `M3SheetFormulaTest.ArrayHeaderTooShortIsError`, `ArrayCceBeyondRecordIsError` |
 | SHRFMLA without a parked FORMULA / rgce truncated | sheet parser path, see `tests/m3_rpn_test.cc` sheet tests |
+| Index too short / misaligned rgibRw / inverted row range | `M4IndexTest.IndexTooShortIsError`, `IndexInvertedRowRangeIsError` |
+| Window2 too short / fFrozenNoSplit without fFrozen | `M4SheetViewTest.Window2TooShortIsError`, `FrozenNoSplitWithoutFrozenIsError` |
+| Pane too short | `M4SheetViewTest.PaneTooShortIsError` |
+| Scl zero numerator/denominator or zoom outside 10-400% | `M4SheetViewTest.RejectsSclWithZeroDenominator` |
+| Setup too short | `M4PageSetupTest.SetupTooShortIsError` |
+| Header/Footer carries fewer characters than declared | `M4HeaderFooterTest.HeaderCharactersPastEndIsError` |
+| Margin too short | `M4MarginsTest.MarginTooShortIsError` |
+| Page break count exceeds the limit / truncated array / inverted range | `M4PageBreaksTest.TruncatedBreakArrayIsError` |
 | XF record too short | `M2StylesTest.XfTooShortIsError` |
 | FORMAT string past the end of its record | `M2StylesTest.FormatTruncatedStringIsError` |
 | FONT record / font name too short | `M2StylesTest.FontTooShortIsError`, `FontNamePastEndIsError` |

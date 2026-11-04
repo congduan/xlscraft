@@ -72,7 +72,8 @@ compatibility, matching Excel's own behaviour).
 | Styles | XF 0x00E0, FONT 0x0031, FORMAT 0x041E, PALETTE 0x0052, fills/borders via XF subfields | mapping to SpreadsheetML numFmt/fill/border ids |
 | Merged cells | MERGEDCELLS 0x00E5 | range list |
 | Column/row geometry | COLINFO 0x007D, ROW 0x0208, DEFCOLWIDTH 0x0055, DEFAULTROWHEIGHT 0x0225 | width kept in 1/256 character units; row height in twips → points at write time |
-| Page setup | 0x00A1/0x015F/... | deferred to M4 |
+| Page setup | SETUP 0x00A1, MARGIN 0x0026-0x0029, HEADER/FOOTER 0x0014/0x0015, BREAKS 0x0018/0x001B, WINDOW2 0x023E, PANE 0x0041, SCL 0x00A0 | M4 batch B maps orientation/paper/scale, margins, header/footer, explicit page breaks and sheet views/panes; remaining print records listed in KNOWN-SIMPLIFICATIONS |
+| Calculation settings | CALCCOUNT 0x000C … CALCITER 0x0011 | M4 batch B → workbook.xml `<calcPr>` |
 | Encryption | FILEPASS 0x002F | BIFF8 RC4 CryptoAPI; XOR (BIFF5-style) rejected with explicit message. M6. |
 
 ### 3.3 Reading discipline
@@ -183,6 +184,22 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ☐ POI HSSF test data smoke
 - ☐ GOVDOCS1 xls.zip smoke
 - ☐ text-consistency gate (xlsx → csv vs xls → csv via LibreOffice)
+
+### 6.9 Sheet views and print layout (M4 batch B)
+- ✅ WINDOW2 (0x023E) display flags → `<sheetView showGridLines>` /
+  `showRowColHeaders`; frozen state combines with Pane
+- ✅ Pane (0x0041) → `<pane xSplit ySplit topLeftCell activePane state>`;
+  Scl (0x00A0) → `zoomScale`
+- ✅ Setup (0x00A1) → `<pageSetup paperSize scale orientation>`; header and
+  footer margins also feed `<pageMargins>`
+- ✅ Header/Footer (0x0014/0x0015) → `<headerFooter><oddHeader>/<oddFooter>`
+- ✅ LeftMargin/RightMargin/TopMargin/BottomMargin (0x0026-0x0029) →
+  `<pageMargins>`
+- ✅ VerticalPageBreaks/HorizontalPageBreaks (0x0018/0x001B) →
+  `<colBreaks>`/`<rowBreaks>`
+- ✅ CalcCount…CalcIter (0x000C-0x0011) → `xl/workbook.xml` `<calcPr>`
+- ◐ Index (0x020B) validated structurally, DBCell pointers not used
+- ◐ Guts (0x0080) registered as skipped
 
 ## 7. Milestones
 
