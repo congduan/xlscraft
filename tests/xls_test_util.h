@@ -67,7 +67,10 @@ inline Bytes BofWith(uint16_t vers, uint16_t dt) {
   Put16(payload, dt);
   Put16(payload, 0x0DBB);  // rupBuild
   Put16(payload, 0x07CD);  // rupYear
-  return payload;
+  Put16(payload, 0x0000);  // bfh
+  Put16(payload, 0x0000);  // sfo
+  Put32(payload, 0x00000000);  // reserved
+  return payload;  // BIFF8 BOF is 16 bytes; readers assume that length
 }
 
 // A minimal but structurally valid globals BOF: vers=0x0600, dt=0x0005.

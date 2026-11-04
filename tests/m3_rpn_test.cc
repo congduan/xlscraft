@@ -141,8 +141,9 @@ TEST(M3RpnTest, ParsesAbsoluteReference) {
 }
 
 TEST(M3RpnTest, ParsesAreaReference) {
-  // ptgAreaV 0x45: first (0,0 relative) last (row 3, col 2 relative).
-  Bytes rpn = {0x45, 0x00, 0x00, 0x00, 0xC0, 0x03, 0x00, 0x02, 0xC0};
+  // ptgAreaV 0x45: RgceArea rowFirst=0, rowLast=3, columnFirst=0 (relative),
+  // columnLast=2 (relative).
+  Bytes rpn = {0x45, 0x00, 0x00, 0x03, 0x00, 0x00, 0xC0, 0x02, 0xC0};
   auto ast = ParseRpnTokens(rpn);
   ASSERT_TRUE(ast) << ast.error().message;
   const auto* v = std::get_if<FormulaArea>(&ast->token);
@@ -299,8 +300,9 @@ TEST(M3FormulaTest, FormulaToTextRendersInfix) {
 }
 
 TEST(M3FormulaTest, FormulaToTextRendersRefAndFunction) {
-  // SUM(A1:B2) over ptgAreaV with both relative bits set per half.
-  Bytes rpn = {0x45, 0x00, 0x00, 0x00, 0xC0, 0x01, 0x00,
+  // SUM(A1:B2) over ptgAreaV: RgceArea rowFirst=0, rowLast=1,
+  // columnFirst=0, columnLast=1, all relative.
+  Bytes rpn = {0x45, 0x00, 0x00, 0x01, 0x00, 0x00, 0xC0,
                0x01, 0xC0, 0x22, 0x01, 0x04, 0x00};
   auto ast = ParseRpnTokens(rpn);
   ASSERT_TRUE(ast) << ast.error().message;

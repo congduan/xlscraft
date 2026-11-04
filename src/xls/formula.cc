@@ -204,6 +204,30 @@ bool ReadRefHalf(Reader* r, RefPart* out) {
   return true;
 }
 
+// RgceArea ([MS-XLS] §2.5.198.105): rowFirst, rowLast, columnFirst,
+// columnLast. Each column is a ColRelU whose bits describe *that* endpoint's
+// relativity. Note the rows come first as a pair; this is not four RgceLoc
+// halves interleaved.
+bool ReadArea(Reader* r, RefPart* first, RefPart* last) {
+  uint16_t row_first = 0;
+  uint16_t row_last = 0;
+  uint16_t col_first = 0;
+  uint16_t col_last = 0;
+  if (!r->U16(&row_first) || !r->U16(&row_last) || !r->U16(&col_first) ||
+      !r->U16(&col_last)) {
+    return false;
+  }
+  first->row = row_first;
+  first->col = col_first & 0x3FFF;
+  first->row_relative = (col_first & 0x8000) != 0;
+  first->col_relative = (col_first & 0x4000) != 0;
+  last->row = row_last;
+  last->col = col_last & 0x3FFF;
+  last->row_relative = (col_last & 0x8000) != 0;
+  last->col_relative = (col_last & 0x4000) != 0;
+  return true;
+}
+
 // ptgStr carries an XLUnicodeStringNoCch ([MS-XLS] §2.5.244): cch (1 byte),
 // flags (1 byte), then the characters. The 8/16-bit switch applies per
 // string; HighByte-surrogate text is BIFF5-era and rejected.
@@ -346,7 +370,7 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
       } else {
         RefPart first;
         RefPart last;
-        if (!ReadRefHalf(&r, &first) || !ReadRefHalf(&r, &last)) {
+        if (!ReadArea(&r, &first, &last)) {
           return fail("ptgArea truncated");
         }
         FormulaArea t;

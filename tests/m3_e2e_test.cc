@@ -110,11 +110,12 @@ Bytes StringRecord(std::string_view text) {
   return payload;
 }
 
-// =SUM(A1:A2): ptgAreaV over rows 0..1 then ptgFuncVar(1, SUM).
+// =SUM(A1:A2): ptgAreaV over rows 0..1 then ptgFuncVar(1, SUM). RgceArea
+// stores both rows first, then both columns ([MS-XLS] §2.5.198.105).
 Bytes SumFormula() {
   return Bytes{
-      kPtgAreaV, 0x00, 0x00, 0x00, 0xC0,  // first: A1
-      0x01,      0x00, 0x00, 0xC0,        // last:  A2
+      kPtgAreaV, 0x00, 0x00, 0x01, 0x00,  // rowFirst=0, rowLast=1
+      0x00,      0xC0, 0x00, 0xC0,        // columnFirst=0, columnLast=0
       kPtgFuncVar, 0x01, 0x04, 0x00};     // SUM(area)
 }
 
@@ -143,6 +144,17 @@ Bytes IfFormula() {
   return rgce;
 }
 
+// DIMENSIONS ([MS-XLS] §2.4.93): the used range, in 4-byte row fields for
+// BIFF8. Real producers emit it right after the sheet BOF.
+Bytes DimensionsRecord(uint32_t rows, uint16_t cols) {
+  Bytes payload;
+  xls::test::Put32(payload, 0);      // rwMic
+  xls::test::Put32(payload, rows);   // rwMac
+  xls::test::Put16(payload, 0);      // colMic
+  xls::test::Put16(payload, cols);   // colMac
+  return payload;
+}
+
 struct BuiltWorkbook {
   Bytes container;  // the .xls file bytes
   Bytes package;    // the converted .xlsx file bytes
@@ -152,6 +164,7 @@ struct BuiltWorkbook {
 std::expected<BuiltWorkbook, std::string> BuildAndConvert() {
   Bytes sheet1;
   xls::test::Rec(sheet1, xls::kRecBof, xls::test::SheetBof());
+  xls::test::Rec(sheet1, xls::kRecDimensions, DimensionsRecord(3, 2));
   xls::test::Rec(sheet1, xls::kRecNumber, xls::test::NumberCell(0, 0, 0, 1.0));
   xls::test::Rec(sheet1, xls::kRecNumber, xls::test::NumberCell(1, 0, 0, 2.0));
   xls::test::Rec(sheet1, xls::kRecFormula,
@@ -165,6 +178,7 @@ std::expected<BuiltWorkbook, std::string> BuildAndConvert() {
 
   Bytes sheet2;
   xls::test::Rec(sheet2, xls::kRecBof, xls::test::SheetBof());
+  xls::test::Rec(sheet2, xls::kRecDimensions, DimensionsRecord(1, 1));
   xls::test::Rec(sheet2, xls::kRecLabelSst,
                  xls::test::LabelSst(0, 0, 0, 0));
   xls::test::Rec(sheet2, xls::kRecEof, Bytes{});
@@ -336,15 +350,22 @@ TEST(M3EndToEndTest, LibreOfficeCsvMatchesTheSourceWorkbook) {
       "soffice --headless --norestore "
       "-env:UserInstallation=file://" +
       profile.string() + " --convert-to csv --outdir \"" + dir.string() +
-      "\" \"" + converted.string() + "\" >/dev/null 2>&1";
+      "\" \"" + source.string() + "\" \"" + converted.string() +
+      "\" >/dev/null 2>&1";
   ASSERT_EQ(std::system(command.c_str()), 0) << "soffice conversion failed";
 
+  std::string source_csv = ReadText(dir / "test.csv");
   std::string csv = ReadText(dir / "out.csv");
-  ASSERT_FALSE(csv.empty()) << "LibreOffice produced no CSV";
+  ASSERT_FALSE(source_csv.empty()) << "LibreOffice produced no source CSV";
+  ASSERT_FALSE(csv.empty()) << "LibreOffice produced no converted CSV";
+  NormalizeNewlines(&source_csv);
   NormalizeNewlines(&csv);
   // A1=1, B1=A1*2, A2=2, B2=IF(A1>0,"yes","no"), A3=SUM(A1:A2).
-  EXPECT_EQ(csv, "1,2\n2,yes\n3,\n");
-
+  EXPECT_EQ(source_csv, "1,2\n2,yes\n3,\n");
+  EXPECT_EQ(csv, source_csv);
+  if (::testing::Test::HasFailure()) {
+    return;  // keep the artifacts for diagnosis
+  }
   cleanup();
 #endif
 }
