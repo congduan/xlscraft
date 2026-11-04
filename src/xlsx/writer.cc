@@ -1376,12 +1376,11 @@ std::expected<std::string, Error> WorksheetXml(const model::Workbook& workbook,
         info->height_twips != sheet.default_row_height->height_twips;
     // fGhostDirty (RowInfo::formatted) gates ixfe_val ([MS-XLS] §2.4.221);
     // ECMA-376 §18.3.1.61 writes it as <row s> + customFormat="1".
-    const bool row_format = has_xfs && info != nullptr && info->formatted &&
-                            info->xf_index != 0;
+    const bool row_format =
+        has_xfs && info != nullptr && info->formatted && info->xf_index != 0;
     const bool row_styled =
-        info != nullptr &&
-        (info->hidden || info->custom_height || auto_height_differs ||
-         row_format);
+        info != nullptr && (info->hidden || info->custom_height ||
+                            auto_height_differs || row_format);
 
     bool row_open = false;
     pugi::xml_node row;
