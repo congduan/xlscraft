@@ -49,8 +49,8 @@ inline constexpr uint16_t kRecDefaultRowHeight = 0x0225;  // §2.4.87
 inline constexpr uint16_t kRecMergeCells = 0x00E5;  // §2.4.168 MergeCells
 inline constexpr uint16_t kRecFormula = 0x0006;     // §2.4.127 Formula
 inline constexpr uint16_t kRecString = 0x0207;      // §2.4.207 String
-inline constexpr uint16_t kRecArray = 0x0221;       // §2.4.19 Array
-inline constexpr uint16_t kRecSharedFmla = 0x04BC;  // §2.4.232 SharedFmla
+inline constexpr uint16_t kRecArray = 0x0221;       // §2.4.4 Array
+inline constexpr uint16_t kRecSharedFmla = 0x04BC;  // §2.4.260 ShrFmla
 
 // M4 batch A — workbook globals records. Section numbers follow [MS-XLS]
 // v7.0 §2.4; docs/RECORD-INDEX.md groups them by domain.

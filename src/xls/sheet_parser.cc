@@ -158,6 +158,14 @@ constexpr size_t kRef8ColFirstOffset = 4;
 constexpr size_t kRef8ColLastOffset = 6;
 constexpr uint16_t kMergeCellsMaxRanges = 1026;
 
+// RefU ([MS-XLS] §2.5.211): rwFirst (2), rwLast (2), colFirst (1), colLast
+// (1). BIFF8 has 256 columns, so the column endpoints are one byte each.
+constexpr size_t kRefUSize = 6;
+constexpr size_t kRefURowFirstOffset = 0;
+constexpr size_t kRefURowLastOffset = 2;
+constexpr size_t kRefUColFirstOffset = 4;
+constexpr size_t kRefUColLastOffset = 5;
+
 std::expected<model::Cell, Error> ReadCellHeader(Bytes data, size_t minimum,
                                                  const char* record_name) {
   if (data.size() < minimum) {
@@ -370,12 +378,12 @@ model::FormulaText ToFormulaText(FormulaCell formula, WarningLog* warnings) {
 // + rgce. The FORMULA record size before rgce.
 constexpr size_t kFormulaHeaderSize = 22;
 
-// SHRFMLA ([MS-XLS] §2.4.232): ref8 (8) + cce (2) + rgce (cce) + ce (1,
-// ignored). The record repeats the shared expression for the FORMULA cell it
-// follows — the group master as well as every ptgExp member.
-constexpr size_t kSharedFmlaHeaderSize = 10;
-constexpr size_t kSharedFmlaCceOffset = 8;
-constexpr size_t kSharedFmlaRgceOffset = 10;
+// SHRFMLA ([MS-XLS] §2.4.260): refU (6) + reserved (1) + cUse (1) + cce (2) +
+// rgce (cce). The record repeats the shared expression for the FORMULA cell
+// it follows — the group master — and its refU range bounds the members.
+constexpr size_t kSharedFmlaCceOffset = kRefUSize + 2;
+constexpr size_t kSharedFmlaRgceOffset = kRefUSize + 4;
+constexpr size_t kSharedFmlaHeaderSize = kSharedFmlaRgceOffset;
 
 // STRING ([MS-XLS] §2.4.207): XLUnicodeString ([MS-XLS] §2.5.294): cch (2),
 // flags (1, bit 0 = fHighByte), then one or two bytes per character. The
@@ -385,12 +393,13 @@ constexpr size_t kStringFlagsOffset = 2;
 constexpr size_t kStringCharsOffset = 3;
 constexpr size_t kStringHeaderSize = kStringCharsOffset;
 
-// ARRAY ([MS-XLS] §2.4.19): ref8 (8) + grbitNotUsed (2) + cce (2) + rgce.
-constexpr size_t kArrayHeaderSize = 12;
-constexpr size_t kArrayCceOffset = 10;
-constexpr size_t kArrayRgceOffset = 12;
+// ARRAY ([MS-XLS] §2.4.4): refU (6) + fAlwaysCalc/reserved (2) + unused (4) +
+// cce (2) + rgce (cce).
+constexpr size_t kArrayCceOffset = kRefUSize + 6;
+constexpr size_t kArrayRgceOffset = kRefUSize + 8;
+constexpr size_t kArrayHeaderSize = kArrayRgceOffset;
 
-// SHRFMLA ([MS-XLS] §2.4.232) state: the definition's ref8 range, the master
+// SHRFMLA ([MS-XLS] §2.4.260) state: the definition's refU range, the master
 // cell whose FORMULA record immediately precedes the record, and the shared
 // expression. Members (FORMULA with a lone ptgExp) are relocated from the
 // master's address.
@@ -430,8 +439,7 @@ struct ArrayDefinition {
   FormulaNode expression;
 };
 
-// True when `row`/`col` (ptgExp target, column in the low 14 bits) lands
-// inside the ARRAY's ref8 range.
+// True when the ptgExp target `row`/`col` lands inside the ARRAY's refU range.
 bool ArrayCovers(const ArrayDefinition& array, uint16_t row, uint16_t col) {
   return row >= array.row_first && row <= array.row_last &&
          col >= array.col_first && col <= array.col_last;
@@ -474,7 +482,7 @@ bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
         exp->cell.col != definition.master_col) {
       continue;
     }
-    // The ref8 range bounds the group; a member outside it is corruption and
+    // The refU range bounds the group; a member outside it is corruption and
     // must not inherit the definition.
     if (member->row < definition.row_first ||
         member->row > definition.row_last ||
@@ -537,7 +545,7 @@ std::expected<std::optional<model::Cell>, Error> ParseFormulaCell(
   state.last_formula = *formula;
   state.has_last_formula = true;
 
-  // A lone ptgExp ([MS-XLS] §2.5.198.114) marks a shared-formula member or
+  // A lone ptgExp ([MS-XLS] §2.5.198.58) marks a shared-formula member or
   // an array-formula member: the expression lives in the SHRFMLA or ARRAY
   // record that defines the range.
   const bool is_member =
@@ -610,20 +618,20 @@ std::expected<std::optional<model::Cell>, Error> CompleteStringFormula(
       MaterializeFormula(std::move(formula), &warnings)};
 }
 
-// Parses one ARRAY record ([MS-XLS] §2.4.19) into the substream's array
-// table: ref8 (8) + grbitNotUsed (2) + cce (2) + rgce (cce). An expression
-// using an unsupported RPN token yields nullopt: the definition is ignored
-// with a warning instead of rejecting the workbook.
+// Parses one ARRAY record ([MS-XLS] §2.4.4) into the substream's array
+// table: refU (6) + fAlwaysCalc/reserved (2) + unused (4) + cce (2) + rgce.
+// An expression using an unsupported RPN token yields nullopt: the definition
+// is ignored with a warning instead of rejecting the workbook.
 std::expected<std::optional<ArrayDefinition>, Error> ParseArray(
     const Record& rec) {
   if (rec.data.size() < kArrayHeaderSize) {
     return std::unexpected(Error{"ARRAY record too short"});
   }
   ArrayDefinition array;
-  array.row_first = base::U16(rec.data, kRef8RowFirstOffset);
-  array.row_last = base::U16(rec.data, kRef8RowLastOffset);
-  array.col_first = base::U16(rec.data, kRef8ColFirstOffset);
-  array.col_last = base::U16(rec.data, kRef8ColLastOffset);
+  array.row_first = base::U16(rec.data, kRefURowFirstOffset);
+  array.row_last = base::U16(rec.data, kRefURowLastOffset);
+  array.col_first = rec.data[kRefUColFirstOffset];
+  array.col_last = rec.data[kRefUColLastOffset];
   if (array.row_first > array.row_last || array.col_first > array.col_last) {
     return std::unexpected(Error{"ARRAY range is inverted"});
   }
@@ -642,9 +650,9 @@ std::expected<std::optional<ArrayDefinition>, Error> ParseArray(
   return std::optional<ArrayDefinition>{std::move(array)};
 }
 
-// Registers a SHRFMLA ([MS-XLS] §2.4.232) definition. The record MUST follow
-// the master FORMULA ([MS-XLS] §2.4.232), whose cell is the definition's
-// origin; the ref8 range only bounds which cells may be members. Members
+// Registers a SHRFMLA ([MS-XLS] §2.4.260) definition. The record MUST follow
+// the master FORMULA ([MS-XLS] §2.4.260), whose cell is the definition's
+// origin; the refU range only bounds which cells may be members. Members
 // parked before this record resolve here.
 std::expected<void, Error> AppendSharedFmla(
     const Record& rec, FormulaState& state,
@@ -658,10 +666,10 @@ std::expected<void, Error> AppendSharedFmla(
     return std::unexpected(Error{"SHRFMLA record too short"});
   }
   SharedDefinition definition;
-  definition.row_first = base::U16(rec.data, kRef8RowFirstOffset);
-  definition.row_last = base::U16(rec.data, kRef8RowLastOffset);
-  definition.col_first = base::U16(rec.data, kRef8ColFirstOffset);
-  definition.col_last = base::U16(rec.data, kRef8ColLastOffset);
+  definition.row_first = base::U16(rec.data, kRefURowFirstOffset);
+  definition.row_last = base::U16(rec.data, kRefURowLastOffset);
+  definition.col_first = rec.data[kRefUColFirstOffset];
+  definition.col_last = rec.data[kRefUColLastOffset];
   if (definition.row_first > definition.row_last ||
       definition.col_first > definition.col_last) {
     return std::unexpected(Error{"SHRFMLA range is inverted"});
@@ -673,8 +681,9 @@ std::expected<void, Error> AppendSharedFmla(
   if (rec.data.size() - kSharedFmlaRgceOffset < cce) {
     return std::unexpected(Error{"SHRFMLA rgce is truncated"});
   }
-  auto expression =
-      ParseRpnTokens(rec.data.subspan(kSharedFmlaRgceOffset, cce));
+  auto expression = ParseRpnTokens(
+      rec.data.subspan(kSharedFmlaRgceOffset, cce),
+      FormulaBaseCell{state.last_formula.row, state.last_formula.col});
   if (!expression) {
     warnings.Add("SHRFMLA at " +
                  CellName(state.last_formula.row, state.last_formula.col) +

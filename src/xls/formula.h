@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -152,14 +153,25 @@ std::expected<std::string, FormulaError> FormulaToText(const FormulaNode& node);
 
 // Rewrites every relative reference half by the given offset, which is how a
 // shared-formula member's expression is derived from its master's (ptgExp,
-// [MS-XLS] §2.5.198.114). Absolute halves are copied unchanged. A shift that
+// [MS-XLS] §2.5.198.58). Absolute halves are copied unchanged. A shift that
 // leaves the addressable grid is an error.
 std::expected<FormulaNode, FormulaError> RelocateFormula(
     const FormulaNode& node, int32_t row_delta, int32_t col_delta);
 
+// Cell at which a formula is evaluated. RgceLocRel tokens (ptgRefN/ptgAreaN,
+// [MS-XLS] §2.5.198.111) store their relative halves as offsets from this
+// cell, so decoding them needs it.
+struct FormulaBaseCell {
+  uint16_t row = 0;
+  uint16_t col = 0;
+};
+
 // Parses a raw RPN token stream (the rgce of a FORMULA record). Exposed for
-// tests; ParseFormula drives it.
-std::expected<FormulaNode, FormulaError> ParseRpnTokens(base::Bytes rgce);
+// tests; ParseFormula drives it. `base` is required to decode offset-based
+// references (ptgRefN/ptgAreaN); without it such a token is rejected rather
+// than decoded as a coordinate.
+std::expected<FormulaNode, FormulaError> ParseRpnTokens(
+    base::Bytes rgce, std::optional<FormulaBaseCell> base = std::nullopt);
 
 }  // namespace xlscraft::xls
 

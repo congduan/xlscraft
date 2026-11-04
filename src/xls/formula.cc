@@ -226,19 +226,58 @@ struct Reader {
   }
 };
 
-// One reference half ([MS-XLS] §2.5.19.4 RgceLoc): rw (2) then ColRelU (2) —
-// low 14 bits column, bit 14 fColRel, bit 15 fRwRel. A set bit means the
-// component is relative; a clear bit means absolute.
+// ColRelU/ColRelNegU ([MS-XLS] §2.5.198.44, §2.5.50): the low 14 bits carry
+// the column (a coordinate for RgceLoc, a signed offset when colRelative is
+// set for RgceLocRel), bit 14 is fColRel and bit 15 is fRwRel. BIFF8 has only
+// 256 columns (A..IV).
+constexpr uint16_t kColFieldMask = 0x3FFF;
+constexpr uint16_t kColRelativeBit = 0x4000;
+constexpr uint16_t kRowRelativeBit = 0x8000;
+constexpr uint16_t kMaxBiff8Col = 255;
+
+// RgceLoc ([MS-XLS] §2.5.198.110): the row and column are coordinates even
+// when their relativity bits are set.
+void DecodeLoc(uint16_t row, uint16_t col_field, RefPart* out) {
+  out->row = row;
+  out->col = col_field & kColFieldMask;
+  out->row_relative = (col_field & kRowRelativeBit) != 0;
+  out->col_relative = (col_field & kColRelativeBit) != 0;
+}
+
+// RgceLocRel ([MS-XLS] §2.5.198.111): a relative half is an offset from the
+// cell the formula is evaluated at. Both axes wrap into the BIFF8 grid, which
+// is the spec's 0x0100/0x10000 adjustment (and how Excel, and POI, encode
+// offsets such as -1 as 0x00FF).
+void DecodeLocRel(uint16_t row, uint16_t col_field, const FormulaBaseCell& base,
+                  RefPart* out) {
+  out->row_relative = (col_field & kRowRelativeBit) != 0;
+  out->col_relative = (col_field & kColRelativeBit) != 0;
+  out->row = out->row_relative ? static_cast<uint16_t>(row + base.row) : row;
+  const uint16_t col = col_field & kColFieldMask;
+  out->col = out->col_relative
+                 ? static_cast<uint16_t>((col + base.col) & kMaxBiff8Col)
+                 : col;
+}
+
+// One reference half ([MS-XLS] §2.5.198.110 RgceLoc): rw (2) then ColRelU (2).
 bool ReadRefHalf(Reader* r, RefPart* out) {
   uint16_t row = 0;
   uint16_t col_field = 0;
   if (!r->U16(&row) || !r->U16(&col_field)) {
     return false;
   }
-  out->row = row;
-  out->col = col_field & 0x3FFF;
-  out->row_relative = (col_field & 0x8000) != 0;
-  out->col_relative = (col_field & 0x4000) != 0;
+  DecodeLoc(row, col_field, out);
+  return true;
+}
+
+// One offset-based reference half (RgceLocRel) for ptgRefN.
+bool ReadRefHalfRel(Reader* r, const FormulaBaseCell& base, RefPart* out) {
+  uint16_t row = 0;
+  uint16_t col_field = 0;
+  if (!r->U16(&row) || !r->U16(&col_field)) {
+    return false;
+  }
+  DecodeLocRel(row, col_field, base, out);
   return true;
 }
 
@@ -255,14 +294,25 @@ bool ReadArea(Reader* r, RefPart* first, RefPart* last) {
       !r->U16(&col_last)) {
     return false;
   }
-  first->row = row_first;
-  first->col = col_first & 0x3FFF;
-  first->row_relative = (col_first & 0x8000) != 0;
-  first->col_relative = (col_first & 0x4000) != 0;
-  last->row = row_last;
-  last->col = col_last & 0x3FFF;
-  last->row_relative = (col_last & 0x8000) != 0;
-  last->col_relative = (col_last & 0x4000) != 0;
+  DecodeLoc(row_first, col_first, first);
+  DecodeLoc(row_last, col_last, last);
+  return true;
+}
+
+// RgceAreaRel ([MS-XLS] §2.5.198.106) for ptgAreaN; the columns are
+// ColRelNegU so relative endpoints are offsets from `base`.
+bool ReadAreaRel(Reader* r, const FormulaBaseCell& base, RefPart* first,
+                 RefPart* last) {
+  uint16_t row_first = 0;
+  uint16_t row_last = 0;
+  uint16_t col_first = 0;
+  uint16_t col_last = 0;
+  if (!r->U16(&row_first) || !r->U16(&row_last) || !r->U16(&col_first) ||
+      !r->U16(&col_last)) {
+    return false;
+  }
+  DecodeLocRel(row_first, col_first, base, first);
+  DecodeLocRel(row_last, col_last, base, last);
   return true;
 }
 
@@ -359,7 +409,8 @@ AttrSkip SkipPtgAttr(Reader* r) {
 
 }  // namespace
 
-std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
+std::expected<FormulaNode, FormulaError> ParseRpnTokens(
+    Bytes rgce, std::optional<FormulaBaseCell> base_cell) {
   Reader r{rgce, 0};
   std::vector<FormulaNode> stack;
 
@@ -465,16 +516,33 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
          code == kPtgRefN || code == kPtgAreaN)) {
       if (is_ref || is_ref_n) {
         RefPart part;
-        if (!ReadRefHalf(&r, &part))
-          return fail("ptgRef truncated");
+        const bool ok =
+            is_ref_n
+                ? (base_cell ? ReadRefHalfRel(&r, *base_cell, &part) : false)
+                : ReadRefHalf(&r, &part);
+        if (!ok) {
+          return fail(is_ref_n ? "ptgRefN needs a base cell or is truncated"
+                               : "ptgRef truncated");
+        }
+        if (part.col > kMaxBiff8Col) {
+          return fail("ptgRef column is outside the BIFF8 grid");
+        }
         FormulaRef t;
         t.cell = part;
         push_node(FormulaNode{t, {}});
       } else {
         RefPart first;
         RefPart last;
-        if (!ReadArea(&r, &first, &last)) {
-          return fail("ptgArea truncated");
+        const bool ok =
+            is_area_n ? (base_cell ? ReadAreaRel(&r, *base_cell, &first, &last)
+                                   : false)
+                      : ReadArea(&r, &first, &last);
+        if (!ok) {
+          return fail(is_area_n ? "ptgAreaN needs a base cell or is truncated"
+                                : "ptgArea truncated");
+        }
+        if (first.col > kMaxBiff8Col || last.col > kMaxBiff8Col) {
+          return fail("ptgArea column is outside the BIFF8 grid");
         }
         FormulaArea t;
         t.first = first;
@@ -509,11 +577,11 @@ std::expected<FormulaNode, FormulaError> ParseRpnTokens(Bytes rgce) {
     }
 
     // --- Shared-formula reference (ptgExp) ---
-    // The token has no class variants in the spec; 0x41 is accepted because
-    // real writers emit it with the array-class bit set. A bare 0x01 is the
-    // same payload ([MS-XLS] §2.5.198.114) and previously rejected the whole
-    // workbook, so both spellings now resolve through the same path.
-    if (code == kPtgExp || code == (kPtgExp | 0x40)) {
+    // The PtgExp identifier is 0x01 (7-bit ptg field, reserved high bit zero)
+    // and its row/column are plain coordinates ([MS-XLS] §2.5.198.58). 0x41
+    // is not a variant: it is PtgFunc with the value-class bit set, which the
+    // function branch below handles.
+    if (code == kPtgExp) {
       RefPart part;
       if (!ReadRefHalf(&r, &part))
         return fail("ptgExp truncated");
@@ -728,7 +796,7 @@ std::expected<FormulaNode, FormulaError> RelocateFormula(
       }
     }
     if (ref->cell.col_relative) {
-      auto moved = shift(&ref->cell.col, col_delta, 0x3FFF, "column");
+      auto moved = shift(&ref->cell.col, col_delta, kMaxBiff8Col, "column");
       if (!moved) {
         return std::unexpected(std::move(moved.error()));
       }
@@ -743,7 +811,7 @@ std::expected<FormulaNode, FormulaError> RelocateFormula(
         return std::unexpected(
             FormulaError{"shared formula row is outside the grid"});
       }
-      if (col < 0 || col > 0x3FFF) {
+      if (col < 0 || col > kMaxBiff8Col) {
         return std::unexpected(
             FormulaError{"shared formula column is outside the grid"});
       }
