@@ -668,13 +668,13 @@ void AppendAlignment(pugi::xml_node xf, const model::XfAlignment& alignment) {
 }
 
 void AppendCellXf(pugi::xml_node cell_xfs, const model::Xf& xf,
-                  uint16_t fill_id, uint16_t border_id) {
+                  uint16_t fill_id, uint16_t border_id, uint16_t xf_id) {
   pugi::xml_node node = cell_xfs.append_child("xf");
   Attr(node, "numFmtId", std::to_string(xf.format_index));
   Attr(node, "fontId", std::to_string(xf.font_index));
   Attr(node, "fillId", std::to_string(fill_id));
   Attr(node, "borderId", std::to_string(border_id));
-  Attr(node, "xfId", "0");
+  Attr(node, "xfId", std::to_string(xf_id));
   if (xf.format_index != 0) {
     Attr(node, "applyNumberFormat", "1");
   }
@@ -1064,14 +1064,24 @@ std::string StylesXml(const model::Workbook& workbook) {
     Attr(style_xf, "fontId", "0");
     Attr(style_xf, "fillId", "0");
     Attr(style_xf, "borderId", "0");
+    Attr(style_xf, "xfId", "0");
   } else {
+    // A style XF's parent always points at another style XF ([MS-XLS]
+    // §2.5.19): after the split both live in cellStyleXfs, so the index
+    // passes through unchanged. Real producers also write the 0xFFF
+    // "unset" sentinel there; it names nothing, so clamp it to the root
+    // style XF instead of emitting a dangling xfId.
+    static constexpr uint16_t kIxfeSentinel = 0x0FFF;
     uint16_t next = 0;
     for (size_t i = 0; i < xf_list.size(); ++i) {
       if (!xf_list[i].is_style) {
         continue;
       }
       xf_remap[i] = next++;
-      AppendCellXf(style_xfs, xf_list[i], fill_ids[i], border_ids[i]);
+      const uint16_t style_xf_id =
+          xf_list[i].parent == kIxfeSentinel ? 0 : xf_list[i].parent;
+      AppendCellXf(style_xfs, xf_list[i], fill_ids[i], border_ids[i],
+                   style_xf_id);
     }
   }
   // One cellXf per cell XF record, in record order. Style XFs leave the
@@ -1088,13 +1098,21 @@ std::string StylesXml(const model::Workbook& workbook) {
   }
   Attr(cell_xfs, "count", std::to_string(std::max<size_t>(cell_xf_count, 1)));
   if (cell_xf_count == 0) {
-    AppendCellXf(cell_xfs, model::Xf{}, 0, 0);
+    AppendCellXf(cell_xfs, model::Xf{}, 0, 0, 0);
   } else {
     for (size_t i = 0; i < xf_list.size(); ++i) {
       if (xf_list[i].is_style) {
         continue;
       }
-      AppendCellXf(cell_xfs, xf_list[i], fill_ids[i], border_ids[i]);
+      // A cell XF's ixfParent indexes the combined table and always names a
+      // style XF ([MS-XLS] §2.5.19); after the split it must reference that
+      // XF's cellStyleXfs-relative index.
+      const uint16_t parent = xf_list[i].parent;
+      const uint16_t xf_id =
+          parent < xf_remap.size() && xf_list[parent].is_style
+              ? xf_remap[parent]
+              : 0;
+      AppendCellXf(cell_xfs, xf_list[i], fill_ids[i], border_ids[i], xf_id);
     }
   }
 
