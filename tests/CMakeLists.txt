@@ -77,4 +77,10 @@ if(XLSCRAFT_BUILD_TESTS)
   add_executable(m3_shared_test m3_shared_test.cc)
   target_link_libraries(m3_shared_test PRIVATE xlscraft_xls GTest::gtest_main)
   gtest_discover_tests(m3_shared_test)
+
+  add_executable(m3_e2e_test m3_e2e_test.cc cfb_test_util.cc)
+  target_link_libraries(m3_e2e_test
+                        PRIVATE xlscraft_cfb xlscraft_xls xlscraft_xlsx miniz
+                                GTest::gtest_main)
+  gtest_discover_tests(m3_e2e_test)
 endif()
