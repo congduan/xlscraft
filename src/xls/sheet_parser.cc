@@ -385,6 +385,14 @@ bool ResolveMemberExpression(FormulaCell* member, const FormulaState& state,
         exp->cell.col != definition.master_col) {
       continue;
     }
+    // The ref8 range bounds the group; a member outside it is corruption and
+    // must not inherit the definition.
+    if (member->row < definition.row_first ||
+        member->row > definition.row_last ||
+        member->col < definition.col_first ||
+        member->col > definition.col_last) {
+      continue;
+    }
     auto relocated =
         RelocateFormula(definition.expression,
                         static_cast<int32_t>(member->row) -

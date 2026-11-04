@@ -234,6 +234,26 @@ TEST(M3SharedTest, DefinitionAfterMemberStillResolves) {
   EXPECT_EQ(member->text, "A2");
 }
 
+TEST(M3SharedTest, MemberOutsideDefinitionRangeFallsBack) {
+  // The definition covers A1:A2, but the member at A5 points at the master:
+  // the ref8 range wins, so the member degrades to the placeholder.
+  Bytes body;
+  test::Rec(body, kRecBof, test::SheetBof());
+  test::Rec(body, kRecFormula, FormulaRecord(0, 0, 1.0, IntToken(42)));
+  test::Rec(body, kRecSharedFmla, SharedFmlaRecord(0, 1, 0, 0, IntToken(42)));
+  test::Rec(body, kRecFormula, FormulaRecord(4, 0, 1.0, ExpToken(0, 0)));
+  test::Rec(body, kRecEof, Bytes{});
+
+  auto sheet = ParseOneSheet(body);
+  ASSERT_TRUE(sheet.has_value()) << sheet.error().message;
+  ASSERT_EQ(sheet->cells.size(), 2u);
+  const auto* member = std::get_if<model::FormulaText>(&sheet->cells[1].value);
+  ASSERT_NE(member, nullptr);
+  EXPECT_EQ(member->text, "A1");
+  ASSERT_EQ(sheet->warnings.size(), 1u);
+  EXPECT_NE(sheet->warnings[0].find("shared formula"), std::string::npos);
+}
+
 TEST(M3SharedTest, SharedFmlaWithoutFormulaIsError) {
   Bytes body;
   test::Rec(body, kRecBof, test::SheetBof());
