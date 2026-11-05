@@ -156,7 +156,7 @@ Every implemented record has a `kRecXxx` constant in
 | Window1 flags (`fHidden`/`fVeryHidden`/`fIconic`/scroll/tabs/`wTabRatio`) | 0x003D | §2.4.345 | ✅ | `ParsesWindow1Geometry`, `WritesLocalDefinedNameAndVeryHiddenWindow` |
 | Date1904 → `workbookPr/@date1904` | 0x0022 | §2.4.77 | ✅ | `ParsesDate1904`, `WritesBookViewsDateSystemAndDefinedNames` |
 | WriteAccess — read-only metadata, skipped | 0x005C | §2.4.349 | ✅ | `RecognizedSkippedRecordsAreNotUnknown` |
-| FilePass — encrypted workbook marker | 0x002F | §2.4.117 | ✅ | Pre-scanned before record parsing; rejects with a dedicated error (`M1GlobalsTest.FilePassReportsDedicatedEncryptionError`, `FilePassIsDetectedBeforeEncryptedRecords`, `WithoutFilePassParsesNormally`). No decryption (M6) |
+| FilePass — encryption family pre-scan (XOR / RC4 basic / RC4 CryptoAPI) | 0x002F | §2.4.117 | ✅ | Pre-scanned before record parsing. `wEncryptionType` 0x0000 names XOR obfuscation; 0x0001 reads `EncryptionVersionInfo.vMajor` ([MS-OFFCRYPTO] §2.3.5.1/§2.3.6.1) and names basic RC4 (0x0001) or RC4 CryptoAPI (0x0002-0x0004), with the version in the message. Truncated or unknown headers are corruption errors. `M6EncryptionTest.*`, `M1GlobalsTest.FilePassReportsDedicatedEncryptionError`, `FilePassIsDetectedBeforeEncryptedRecords`. No decryption (M6 batch 2) |
 | SupBook — external link, skipped and counted | 0x01AE | §2.4.271 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
 | ExternSheet — external link, skipped and counted | 0x0017 | §2.4.106 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |
 | ExternName — external link, skipped and counted | 0x0023 | §2.4.105 | ✅ | `ExternalLinkRecordsAreCountedNotParsed` |

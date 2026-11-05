@@ -74,7 +74,7 @@ compatibility, matching Excel's own behaviour).
 | Column/row geometry | COLINFO 0x007D, ROW 0x0208, DEFCOLWIDTH 0x0055, DEFAULTROWHEIGHT 0x0225 | width kept in 1/256 character units; row height in twips → points at write time |
 | Page setup | SETUP 0x00A1, MARGIN 0x0026-0x0029, HEADER/FOOTER 0x0014/0x0015, BREAKS 0x0018/0x001B, WINDOW2 0x023E, PANE 0x0041, SCL 0x00A0 | M4 batch B maps orientation/paper/scale, margins, header/footer, explicit page breaks and sheet views/panes; remaining print records listed in KNOWN-SIMPLIFICATIONS |
 | Calculation settings | CALCCOUNT 0x000C … CALCITER 0x0011 | M4 batch B → workbook.xml `<calcPr>` |
-| Encryption | FILEPASS 0x002F | BIFF8 RC4 CryptoAPI; XOR (BIFF5-style) rejected with explicit message. M6. |
+| Encryption | FILEPASS 0x002F | Family-specific pre-scan (XOR / RC4 basic / RC4 CryptoAPI) plus `ParseOptions::password` plumbing; decryption and password verification are M6 batch 2. |
 
 ### 3.3 Reading discipline
 
@@ -213,10 +213,19 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   cells instead of failing the write; direct RPN parsing (tests) stays strict
 
 ### 6.6 Encryption
-- ☐ BIFF8 RC4 CryptoAPI (--password)
-- ✅ FILEPASS (0x002F) detection during globals parsing → dedicated
-  "workbook is encrypted" error for both XOR and RC4 markers; no
-  de-obfuscation is attempted (M6)
+- ◐ password plumbing (M6 batch 1): `ParseOptions::password` reaches
+  `ParseGlobals`/`ParseWorkbook`; an absent password keeps the
+  "decryption is not supported" rejection, a supplied password (including
+  the empty string) changes it to "password accepted but RC4 decryption is
+  not yet implemented". The user-facing CLI lands in M7, so no `--password`
+  flag exists yet; the parse API is the boundary it will call.
+- ✅ FILEPASS (0x002F) family classification ([MS-XLS] §2.4.117):
+  `wEncryptionType` 0x0000 is XOR obfuscation, 0x0001 is RC4. For RC4,
+  `EncryptionVersionInfo.vMajor` ([MS-OFFCRYPTO] §2.3.5.1/§2.3.6.1)
+  separates basic RC4 (0x0001) from RC4 CryptoAPI (0x0002-0x0004). The error
+  names the family and version; truncated and unknown headers are corruption
+  errors. `M6EncryptionTest.*`.
+- ☐ RC4 CryptoAPI password verification and stream decryption (M6 batch 2)
 
 ### 6.7 Embedding & platforms
 - ☐ C API (buffer in/out)

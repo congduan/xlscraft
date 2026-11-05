@@ -550,16 +550,34 @@ This is a scope boundary, not a parser defect.
 **Plan:** out of scope; a future version can detect `Book` and reject with a
 version-specific message.
 
-### Encryption is detected before record parsing (M5)
+### Encryption is detected before record parsing (M5, classified in M6 batch 1)
 
-`xor-encryption-abc.xls` is XOR-obfuscated. FILEPASS is now detected by a
-pre-scan of the globals substream, so conversion rejects with
-`workbook is encrypted (FILEPASS); decryption is not supported` instead of
-letting ciphertext reach the FONT parser and surface as a misleading
-`FONT name out of bounds`. Both XOR and RC4 markers are rejected the same
-way; no de-obfuscation or password path is promised here.
+`xor-encryption-abc.xls` is XOR-obfuscated. FILEPASS is detected by a pre-scan
+of the globals substream, so conversion rejects before ciphertext reaches the
+FONT parser and surfaces as a misleading `FONT name out of bounds`.
 
-**Plan:** detection landed in M5. Decryption is M6 scope.
+The pre-scan now reads the FILEPASS family ([MS-XLS] §2.4.117): XOR
+(`wEncryptionType` 0x0000) and RC4 (0x0001) get separate messages, and the RC4
+`EncryptionVersionInfo.vMajor` ([MS-OFFCRYPTO] §2.3.5.1/§2.3.6.1) separates
+basic RC4 (0x0001) from RC4 CryptoAPI (0x0002-0x0004). Messages carry the
+family, the `wEncryptionType` value and, for RC4, the version, for example:
+
+```
+workbook is encrypted (FILEPASS wEncryptionType 0x0001, RC4 CryptoAPI version 0x0002.0x0002); decryption is not supported
+```
+
+`ParseOptions::password` is wired through `ParseGlobals`/`ParseWorkbook`. A
+supplied password (an empty string counts) changes the tail to
+`password accepted but RC4 decryption is not yet implemented` for RC4, or
+`password accepted but XOR obfuscation is not supported` for XOR. No
+de-obfuscation or decryption is attempted; only the FILEPASS header prefix is
+read, not the EncryptionHeader/EncryptionVerifier body. The user-facing CLI is
+M7, so there is no `--password` flag yet — the parse API is the plumbing
+boundary the CLI will call.
+
+**Plan:** detection landed in M5, family classification and password plumbing
+in M6 batch 1. RC4 CryptoAPI password verification and stream decryption are
+M6 batch 2.
 
 ### Non-finite cached values map to #NUM! (M5)
 
