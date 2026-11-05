@@ -216,7 +216,7 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 - ◐ password plumbing (M6 batch 1): `ParseOptions::password` reaches
   `ParseGlobals`/`ParseWorkbook`; an absent password keeps the
   "decryption is not supported" rejection, a supplied password (including
-  the empty string) changes it to "password accepted but RC4 decryption is
+  the empty string) changes it to "password supplied but RC4 decryption is
   not yet implemented". The user-facing CLI lands in M7, so no `--password`
   flag exists yet; the parse API is the boundary it will call.
 - ✅ FILEPASS (0x002F) family classification ([MS-XLS] §2.4.117):

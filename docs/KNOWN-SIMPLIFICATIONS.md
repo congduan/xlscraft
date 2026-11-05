@@ -568,8 +568,8 @@ workbook is encrypted (FILEPASS wEncryptionType 0x0001, RC4 CryptoAPI version 0x
 
 `ParseOptions::password` is wired through `ParseGlobals`/`ParseWorkbook`. A
 supplied password (an empty string counts) changes the tail to
-`password accepted but RC4 decryption is not yet implemented` for RC4, or
-`password accepted but XOR obfuscation is not supported` for XOR. No
+`password supplied but RC4 decryption is not yet implemented` for RC4, or
+`password supplied but XOR obfuscation is not supported` for XOR. No
 de-obfuscation or decryption is attempted; only the FILEPASS header prefix is
 read, not the EncryptionHeader/EncryptionVerifier body. The user-facing CLI is
 M7, so there is no `--password` flag yet — the parse API is the plumbing

@@ -68,13 +68,16 @@ constexpr uint16_t kBofDtGlobals = 0x0005;
 constexpr size_t kFilePassTypeOffset = 0;
 constexpr size_t kFilePassVersionMajorOffset = 2;
 constexpr size_t kFilePassVersionMinorOffset = 4;
-constexpr size_t kFilePassXorMinSize = 4;  // key + verificationBytes
+constexpr size_t kFilePassXorMinSize =
+    6;  // wEncryptionType (2) + XORObfuscation (4)
 constexpr size_t kFilePassRc4MinSize = 6;  // version major + minor
 constexpr uint16_t kFilePassXor = 0x0000;
 constexpr uint16_t kFilePassRc4 = 0x0001;
 constexpr uint16_t kRc4BasicMajor = 0x0001;
+constexpr uint16_t kRc4BasicMinor = 0x0001;
 constexpr uint16_t kRc4CryptoApiMajorMin = 0x0002;
 constexpr uint16_t kRc4CryptoApiMajorMax = 0x0004;
+constexpr uint16_t kRc4CryptoApiMinor = 0x0002;
 
 // XF ([MS-XLS] §2.4.173): ifnt (2), ifmt (2), the flag word (2), then the
 // 14-byte CellXF body. CellXF ([MS-XLS] §2.5.20) packs alignment into the
@@ -624,6 +627,17 @@ std::expected<std::optional<FilePassInfo>, Error> ScanFilePass(Bytes stream) {
                               info.version_major, info.version_minor),
                   rec.offset));
     }
+    // [MS-OFFCRYPTO] §2.3.6.1 pins basic RC4 at 1.1 and §2.3.5.1 pins RC4
+    // CryptoAPI at major 2..4 with minor 2; reject mismatched minor versions.
+    const bool basic = info.version_major == kRc4BasicMajor;
+    const bool minor_ok = basic ? info.version_minor == kRc4BasicMinor
+                                : info.version_minor == kRc4CryptoApiMinor;
+    if (!minor_ok) {
+      return std::unexpected(
+          ErrorAt(std::format("unknown FILEPASS RC4 version 0x{:04X}.0x{:04X}",
+                              info.version_major, info.version_minor),
+                  rec.offset));
+    }
     return std::optional<FilePassInfo>{info};
   }
 }
@@ -631,7 +645,7 @@ std::expected<std::optional<FilePassInfo>, Error> ScanFilePass(Bytes stream) {
 // Names the encryption family so the caller knows which password path (or
 // which rejection) applies. Once a password is supplied the error changes
 // from "not supported" to "not implemented yet": the option is wired through
-// the parser API, but M6 batch 1 does not decrypt.
+// the parser API, but M6 batch 1 does not verify or decrypt.
 std::string FilePassMessage(const FilePassInfo& info,
                             const ParseOptions& options) {
   std::string message = "workbook is encrypted (FILEPASS ";
@@ -649,9 +663,9 @@ std::string FilePassMessage(const FilePassInfo& info,
   if (!options.password.has_value()) {
     message += "; decryption is not supported";
   } else if (info.encryption_type == kFilePassXor) {
-    message += "; password accepted but XOR obfuscation is not supported";
+    message += "; password supplied but XOR obfuscation is not supported";
   } else {
-    message += "; password accepted but RC4 decryption is not yet implemented";
+    message += "; password supplied but RC4 decryption is not yet implemented";
   }
   return message;
 }

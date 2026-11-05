@@ -121,7 +121,7 @@ TEST(M6EncryptionTest, Rc4BasicFilePassNamesTheScheme) {
   EXPECT_EQ(message.find("CryptoAPI"), std::string::npos) << message;
 }
 
-TEST(M6EncryptionTest, PasswordIsAcceptedButRc4DecryptionIsNotImplemented) {
+TEST(M6EncryptionTest, PasswordIsSuppliedButRc4DecryptionIsNotImplemented) {
   auto workbook =
       ParseGlobals(GlobalsWith(Rc4FilePass(kRc4CryptoApiMajor, kRc4Minor)),
                    WithPassword("secret"));
@@ -129,7 +129,7 @@ TEST(M6EncryptionTest, PasswordIsAcceptedButRc4DecryptionIsNotImplemented) {
   const std::string& message = workbook.error().message;
   EXPECT_NE(message.find("workbook is encrypted"), std::string::npos)
       << message;
-  EXPECT_NE(message.find("password accepted but RC4 decryption is not yet "
+  EXPECT_NE(message.find("password supplied but RC4 decryption is not yet "
                          "implemented"),
             std::string::npos)
       << message;
@@ -142,7 +142,7 @@ TEST(M6EncryptionTest, EmptyPasswordCountsAsSupplied) {
       ParseGlobals(GlobalsWith(Rc4FilePass(kRc4CryptoApiMajor, kRc4Minor)),
                    WithPassword(""));
   ASSERT_FALSE(workbook.has_value());
-  EXPECT_NE(workbook.error().message.find("password accepted"),
+  EXPECT_NE(workbook.error().message.find("password supplied"),
             std::string::npos)
       << workbook.error().message;
 }
@@ -153,7 +153,7 @@ TEST(M6EncryptionTest, XorWithPasswordReportsUnsupportedObfuscation) {
   ASSERT_FALSE(workbook.has_value());
   const std::string& message = workbook.error().message;
   EXPECT_NE(message.find("XOR obfuscation"), std::string::npos) << message;
-  EXPECT_NE(message.find("password accepted but XOR"), std::string::npos)
+  EXPECT_NE(message.find("password supplied but XOR"), std::string::npos)
       << message;
 }
 
@@ -200,9 +200,54 @@ TEST(M6EncryptionTest, ParseWorkbookPropagatesPassword) {
       ParseWorkbook(GlobalsWith(Rc4FilePass(kRc4CryptoApiMajor, kRc4Minor)),
                     WithPassword("secret"));
   ASSERT_FALSE(workbook.has_value());
-  EXPECT_NE(workbook.error().message.find("password accepted"),
+  EXPECT_NE(workbook.error().message.find("password supplied"),
             std::string::npos)
       << workbook.error().message;
+}
+
+TEST(M6EncryptionTest, TruncatedXorFilePassIsCorruption) {
+  // [MS-XLS] §2.4.117 + §2.5.114: XOR needs wEncryptionType plus the full
+  // 4-byte XORObfuscation (key + verification bytes); 4 or 5 payload bytes
+  // cannot hold both.
+  for (size_t size : {size_t{4}, size_t{5}}) {
+    Bytes payload;
+    Put16(payload, kFilePassXor);
+    payload.resize(size);
+    auto workbook = ParseGlobals(GlobalsWith(payload));
+    ASSERT_FALSE(workbook.has_value());
+    EXPECT_NE(workbook.error().message.find("FILEPASS"), std::string::npos)
+        << workbook.error().message;
+    EXPECT_NE(workbook.error().message.find("too short"), std::string::npos)
+        << workbook.error().message;
+  }
+}
+
+TEST(M6EncryptionTest, InvalidRc4MinorVersionIsReported) {
+  // [MS-OFFCRYPTO] §2.3.6.1 pins basic RC4 at 1.1 and §2.3.5.1 pins RC4
+  // CryptoAPI at minor 2; mismatched minor versions must not be labelled as
+  // either family.
+  for (auto [major, minor] :
+       {std::pair<uint16_t, uint16_t>{1, 2}, {2, 1}, {4, 3}}) {
+    auto workbook = ParseGlobals(GlobalsWith(Rc4FilePass(major, minor)));
+    ASSERT_FALSE(workbook.has_value());
+    EXPECT_NE(workbook.error().message.find("unknown FILEPASS RC4 version"),
+              std::string::npos)
+        << workbook.error().message;
+    EXPECT_EQ(workbook.error().message.find("CryptoAPI"), std::string::npos)
+        << workbook.error().message;
+  }
+  // Supported boundaries stay accepted.
+  auto basic = ParseGlobals(GlobalsWith(Rc4FilePass(kRc4BasicMajor, 1)));
+  ASSERT_FALSE(basic.has_value());
+  EXPECT_EQ(basic.error().message.find("unknown FILEPASS RC4 version"),
+            std::string::npos)
+      << basic.error().message;
+  auto crypto =
+      ParseGlobals(GlobalsWith(Rc4FilePass(kRc4CryptoApiMajor, kRc4Minor)));
+  ASSERT_FALSE(crypto.has_value());
+  EXPECT_EQ(crypto.error().message.find("unknown FILEPASS RC4 version"),
+            std::string::npos)
+      << crypto.error().message;
 }
 
 }  // namespace
