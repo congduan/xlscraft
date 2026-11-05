@@ -254,7 +254,8 @@ TEST(M1GlobalsTest, MissingEofIsError) {
 TEST(M1GlobalsTest, FilePassReportsDedicatedEncryptionError) {
   Bytes stream;
   Rec(stream, kRecBof, Bof());
-  Rec(stream, kRecFilePass, Bytes{0x00, 0x00});  // XOR marker payload
+  // FILEPASS wEncryptionType 0x0000 (XOR): key + verificationBytes.
+  Rec(stream, kRecFilePass, Bytes{0x00, 0x00, 0x34, 0x12, 0x56, 0x78});
   Rec(stream, kRecEof, Bytes{});
 
   auto workbook = ParseGlobals(stream);
@@ -272,7 +273,8 @@ TEST(M1GlobalsTest, FilePassIsDetectedBeforeEncryptedRecords) {
   Bytes stream;
   Rec(stream, kRecBof, Bof());
   Rec(stream, kRecFont, Bytes{0x00});
-  Rec(stream, kRecFilePass, Bytes{0x01, 0x00});  // RC4 marker payload
+  // FILEPASS wEncryptionType 0x0001 (RC4), CryptoAPI version 2.2.
+  Rec(stream, kRecFilePass, Bytes{0x01, 0x00, 0x02, 0x00, 0x02, 0x00});
   Rec(stream, kRecEof, Bytes{});
 
   auto workbook = ParseGlobals(stream);

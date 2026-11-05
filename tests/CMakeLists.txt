@@ -103,6 +103,11 @@ if(XLSCRAFT_BUILD_TESTS)
                                 GTest::gtest_main)
   gtest_discover_tests(m4_styles_test)
 
+  add_executable(m6_encryption_test m6_encryption_test.cc)
+  target_link_libraries(m6_encryption_test
+                        PRIVATE xlscraft_xls GTest::gtest_main)
+  gtest_discover_tests(m6_encryption_test)
+
   # Real-world corpus gate: drives the library chain over Apache POI HSSF
   # .xls samples kept outside the repo (see REPORT.md). test-only driver; the
   # user-facing CLI arrives in M7.
