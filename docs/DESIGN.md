@@ -225,8 +225,10 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   `src/xls/encryption`. Key derivation is [MS-OFFCRYPTO] §2.3.5.2:
   `H0 = SHA1(salt + UTF-16LE(password))`, `Hfinal = SHA1(H0 + LE32(block))`,
   key = first `KeySize` bits of Hfinal (40-bit keys are padded to 128 bits
-  with zeros). The verifier is checked before any record is decrypted; a
-  mismatch is reported as an incorrect password. The Workbook stream is
+  with zeros). H0 is hashed once with the salt; there is no iteration counter
+  (this is [MS-OFFCRYPTO] RC4 CryptoAPI, not ECMA-376 AES). The verifier is
+  checked before any record is decrypted; a mismatch is reported as an
+  incorrect password. The Workbook stream is
   decrypted in 1024-byte blocks from offset zero: record headers and the
   unencrypted records (BOF, FilePass, UsrExcl, FileLock, InterfaceHdr,
   RRDInfo, RRDHead) consume keystream but keep their plaintext bytes, as does
