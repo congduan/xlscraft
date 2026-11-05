@@ -34,3 +34,43 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DXLSCRAFT_WARNINGS_AS_ERRORS=OFF
       - name: Build
         run: cmake --build build --config Release --parallel
+      - name: Test (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ctest --test-dir build --output-on-failure
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  # Library-only configuration: the shape an embedder (WASM, mobile, a host
+  # application) consumes. It must configure and build without a CLI or the
+  # googletest dependency; XLSCRAFT_BUILD_TESTS=OFF is required because the
+  # test suite drives the CLI binary.
+  library-only:
+    name: library-only (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-gcc
+            os: ubuntu-24.04
+          - name: macos-clang
+            os: macos-15
+          - name: windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure library-only (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: >-
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DXLSCRAFT_BUILD_CLI=OFF -DXLSCRAFT_BUILD_TESTS=OFF
+      - name: Configure library-only (Windows)
+        if: runner.os == 'Windows'
+        run: >-
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DXLSCRAFT_BUILD_CLI=OFF -DXLSCRAFT_BUILD_TESTS=OFF
+          -DXLSCRAFT_WARNINGS_AS_ERRORS=OFF
+      - name: Build
+        run: cmake --build build --config Release --parallel
