@@ -90,6 +90,12 @@ struct Result {
   xlscraft_status status = XLSCRAFT_ERROR_INTERNAL;
   Bytes package;
   std::string error;
+  // Raw out-parameters as returned by the API, before any copying. Used to
+  // assert the documented error contract (*out_data == nullptr,
+  // *out_size == 0); the pointer is only compared against nullptr, never
+  // dereferenced after xlscraft_free().
+  bool out_was_null = true;
+  size_t raw_out_size = 0;
 };
 
 // Calls the API through its C surface and copies the output before freeing it.
@@ -103,6 +109,8 @@ Result Convert(const Bytes& input, const xlscraft_options* options,
                        err_cap == 0 ? nullptr : err.data(), err_cap));
   Result result;
   result.status = status;
+  result.out_was_null = (out == nullptr);
+  result.raw_out_size = out_size;
   if (out != nullptr) {
     result.package.assign(out, out + out_size);
     xlscraft_free(out);
@@ -156,7 +164,8 @@ TEST(M7ApiTest, WrongPasswordIsParseError) {
   EXPECT_NE(result.error.find("workbook password is incorrect"),
             std::string::npos)
       << result.error;
-  EXPECT_TRUE(result.package.empty());
+  EXPECT_TRUE(result.out_was_null);
+  EXPECT_EQ(result.raw_out_size, 0u);
 }
 
 TEST(M7ApiTest, MissingPasswordIsParseError) {
@@ -164,7 +173,8 @@ TEST(M7ApiTest, MissingPasswordIsParseError) {
   EXPECT_EQ(result.status, XLSCRAFT_ERROR_PARSE);
   EXPECT_NE(result.error.find("a password is required"), std::string::npos)
       << result.error;
-  EXPECT_TRUE(result.package.empty());
+  EXPECT_TRUE(result.out_was_null);
+  EXPECT_EQ(result.raw_out_size, 0u);
 }
 
 TEST(M7ApiTest, EmptyPasswordIsSuppliedNotAbsent) {
@@ -184,7 +194,8 @@ TEST(M7ApiTest, RejectsNonCompoundFileAsInvalidInput) {
   const Result result = Convert(garbage, nullptr);
   EXPECT_EQ(result.status, XLSCRAFT_ERROR_INVALID_INPUT);
   EXPECT_FALSE(result.error.empty());
-  EXPECT_TRUE(result.package.empty());
+  EXPECT_TRUE(result.out_was_null);
+  EXPECT_EQ(result.raw_out_size, 0u);
 }
 
 TEST(M7ApiTest, RejectsContainerWithoutWorkbookStream) {
@@ -201,7 +212,8 @@ TEST(M7ApiTest, CorruptWorkbookStreamIsParseError) {
   const Result result = Convert(XlsContainer(Bytes(64, 0xCC)), nullptr);
   EXPECT_EQ(result.status, XLSCRAFT_ERROR_PARSE);
   EXPECT_FALSE(result.error.empty());
-  EXPECT_TRUE(result.package.empty());
+  EXPECT_TRUE(result.out_was_null);
+  EXPECT_EQ(result.raw_out_size, 0u);
 }
 
 TEST(M7ApiTest, ChartOnlyWorkbookIsWriteError) {

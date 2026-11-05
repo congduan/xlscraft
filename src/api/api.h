@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// C API for embedding xlscraft. The interface is pure C (C99 or later), uses
-// only caller-provided buffers, and performs no file IO.
+// C API for embedding xlscraft. The interface is pure C (C99 or later) and
+// performs no file IO. The caller provides the input buffer; on success the
+// library allocates the output buffer with malloc and ownership passes to the
+// caller, who releases it with xlscraft_free().
 // The implementation is C++ but no exception or C++ object ever crosses this
 // boundary.
 
