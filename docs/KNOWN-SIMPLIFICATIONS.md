@@ -629,3 +629,38 @@ needs the seed and round count.
   text.
 - The fuzz harness is a unit-test loop, not a coverage-guided fuzzer — no
   persistent corpus or `-fsanitize=fuzzer` build exists.
+
+## C API boundaries (M7 batch 1, 2026-11-05)
+
+`src/api/api.h` is the first embedding surface. It is deliberately small:
+whole-buffer input and output, no file IO, no callbacks.
+
+### Status codes are coarse
+
+Five status values cover every failure: `XLSCRAFT_ERROR_INVALID_INPUT`,
+`XLSCRAFT_ERROR_PARSE`, `XLSCRAFT_ERROR_WRITE`, and
+`XLSCRAFT_ERROR_INTERNAL`, plus `XLSCRAFT_OK`. Argument errors and an
+unreadable CFB container both report `INVALID_INPUT`; the diagnostic text in
+`err_buf` is the only detail channel, and it is truncated silently to
+`err_cap - 1` bytes. Parser warnings (skipped records, `#NUM!` fallbacks)
+are not surfaced at all because `Write` returns only bytes or an error.
+
+**Plan:** add structured detail only if an embedder asks for it; the status
+values themselves are ABI and will not change meaning.
+
+### Password encoding is UTF-8
+
+`xlscraft_options::password` is a NUL-terminated UTF-8 string; it is converted
+to UTF-16LE for the [MS-OFFCRYPTO] key derivation exactly like the parse
+layer. Invalid UTF-8 sequences become U+FFFD, matching the rest of the parser,
+so a password that is not valid UTF-8 will not match the one Excel used.
+NULL and `""` are distinct: NULL means "not supplied", `""` means an empty
+password was supplied.
+
+### No version negotiation
+
+The options struct has no `struct_size`/version field and the status values
+are fixed. New optional inputs require a new function or a new options
+structure; changing the existing layout would be a source and ABI break.
+The API also expects a complete CFB-wrapped BIFF8 Workbook stream: raw BIFF
+record streams and pre-BIFF8 versions are rejected rather than sniffed.

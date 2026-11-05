@@ -241,7 +241,14 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   call. See KNOWN-SIMPLIFICATIONS.
 
 ### 6.7 Embedding & platforms
-- ☐ C API (buffer in/out)
+- ✅ C API (buffer in/out): `src/api/api.h` is a pure C surface around the
+  existing library chain (`CfbReader` → `ParseWorkbook` → `Write`).
+  `xlscraft_convert` takes the whole `.xls` image in memory, an optional
+  password (NULL = absent, "" = supplied empty password), and an optional
+  caller-owned diagnostic buffer; it returns a `.xlsx` package in a
+  malloc-owned buffer released with `xlscraft_free`. Failures map to five
+  stable status codes, and allocation failures are caught at the boundary so
+  no exception crosses `extern "C"`. `M7ApiTest.*`.
 - ☐ library-only build (WASM/mobile)
 - ☐ three-platform CI (linux-gcc / macos-clang / windows-msvc)
 
