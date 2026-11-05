@@ -1,4 +1,4 @@
-add_library(xlscraft_base STATIC charset.cc)
+add_library(xlscraft_base STATIC charset.cc crypto.cc)
 target_include_directories(xlscraft_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_compile_features(xlscraft_base PUBLIC cxx_std_23)
 

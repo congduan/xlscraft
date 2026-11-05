@@ -28,6 +28,7 @@
 
 #include "base/binary.h"
 #include "base/charset.h"
+#include "xls/encryption.h"
 #include "xls/globals_records.h"
 #include "xls/record_codes.h"
 #include "xls/sheet_parser.h"
@@ -59,25 +60,6 @@ constexpr uint16_t kSheetTypeShift = 8;
 constexpr size_t kBofFieldSize = 4;  // vers (2) + dt (2)
 constexpr uint16_t kBofVersBiff8 = 0x0600;
 constexpr uint16_t kBofDtGlobals = 0x0005;
-
-// FILEPASS ([MS-XLS] §2.4.117): wEncryptionType 0x0000 selects XOR
-// obfuscation, 0x0001 selects RC4. An RC4 payload starts with
-// EncryptionVersionInfo ([MS-OFFCRYPTO] §2.1.4): vMajor 0x0001 selects the
-// basic RC4 header (§2.3.6.1); 0x0002..0x0004 select the RC4 CryptoAPI header
-// (§2.3.5.1).
-constexpr size_t kFilePassTypeOffset = 0;
-constexpr size_t kFilePassVersionMajorOffset = 2;
-constexpr size_t kFilePassVersionMinorOffset = 4;
-constexpr size_t kFilePassXorMinSize =
-    6;  // wEncryptionType (2) + XORObfuscation (4)
-constexpr size_t kFilePassRc4MinSize = 6;  // version major + minor
-constexpr uint16_t kFilePassXor = 0x0000;
-constexpr uint16_t kFilePassRc4 = 0x0001;
-constexpr uint16_t kRc4BasicMajor = 0x0001;
-constexpr uint16_t kRc4BasicMinor = 0x0001;
-constexpr uint16_t kRc4CryptoApiMajorMin = 0x0002;
-constexpr uint16_t kRc4CryptoApiMajorMax = 0x0004;
-constexpr uint16_t kRc4CryptoApiMinor = 0x0002;
 
 // XF ([MS-XLS] §2.4.173): ifnt (2), ifmt (2), the flag word (2), then the
 // 14-byte CellXF body. CellXF ([MS-XLS] §2.5.20) packs alignment into the
@@ -570,110 +552,81 @@ std::expected<std::optional<model::CalcSettings>, Error> ParseCalcSettings(
   return std::optional<model::CalcSettings>{std::move(calc)};
 }
 
-// FILEPASS ([MS-XLS] §2.4.117) marks an encrypted workbook and MUST appear
-// before the encrypted records. Scanning ahead is required: the records after
-// it are encrypted, so parsing them as FONT/FORMAT produces misleading
-// "out of bounds" errors. This only classifies the marker; no de-obfuscation
-// is attempted.
-struct FilePassInfo {
-  uint16_t encryption_type = 0;  // wEncryptionType
-  uint16_t version_major = 0;    // RC4 EncryptionVersionInfo.vMajor
-  uint16_t version_minor = 0;    // RC4 EncryptionVersionInfo.vMinor
-};
-
-std::expected<std::optional<FilePassInfo>, Error> ScanFilePass(Bytes stream) {
-  RecordStream records(stream);
-  for (;;) {
-    auto next = records.Next();
-    if (!next || !next->has_value()) {
-      return std::optional<FilePassInfo>{};  // malformed: main loop reports
-    }
-    const Record& rec = **next;
-    if (rec.id == kRecEof) {
-      return std::optional<FilePassInfo>{};
-    }
-    if (rec.id != kRecFilePass) {
-      continue;
-    }
-    if (rec.data.size() < 2) {
-      return std::unexpected(ErrorAt("FILEPASS record too short", rec.offset));
-    }
-    FilePassInfo info;
-    info.encryption_type = base::U16(rec.data, kFilePassTypeOffset);
-    if (info.encryption_type == kFilePassXor) {
-      if (rec.data.size() < kFilePassXorMinSize) {
-        return std::unexpected(
-            ErrorAt("FILEPASS XORObfuscation is too short", rec.offset));
-      }
-      return std::optional<FilePassInfo>{info};
-    }
-    if (info.encryption_type != kFilePassRc4) {
-      return std::unexpected(
-          ErrorAt(std::format("unknown FILEPASS wEncryptionType 0x{:04X}",
-                              info.encryption_type),
-                  rec.offset));
-    }
-    if (rec.data.size() < kFilePassRc4MinSize) {
-      return std::unexpected(
-          ErrorAt("FILEPASS RC4 header is too short", rec.offset));
-    }
-    info.version_major = base::U16(rec.data, kFilePassVersionMajorOffset);
-    info.version_minor = base::U16(rec.data, kFilePassVersionMinorOffset);
-    if (info.version_major != kRc4BasicMajor &&
-        (info.version_major < kRc4CryptoApiMajorMin ||
-         info.version_major > kRc4CryptoApiMajorMax)) {
-      return std::unexpected(
-          ErrorAt(std::format("unknown FILEPASS RC4 version 0x{:04X}.0x{:04X}",
-                              info.version_major, info.version_minor),
-                  rec.offset));
-    }
-    // [MS-OFFCRYPTO] §2.3.6.1 pins basic RC4 at 1.1 and §2.3.5.1 pins RC4
-    // CryptoAPI at major 2..4 with minor 2; reject mismatched minor versions.
-    const bool basic = info.version_major == kRc4BasicMajor;
-    const bool minor_ok = basic ? info.version_minor == kRc4BasicMinor
-                                : info.version_minor == kRc4CryptoApiMinor;
-    if (!minor_ok) {
-      return std::unexpected(
-          ErrorAt(std::format("unknown FILEPASS RC4 version 0x{:04X}.0x{:04X}",
-                              info.version_major, info.version_minor),
-                  rec.offset));
-    }
-    return std::optional<FilePassInfo>{info};
-  }
-}
-
-// Names the encryption family so the caller knows which password path (or
-// which rejection) applies. Once a password is supplied the error changes
-// from "not supported" to "not implemented yet": the option is wired through
-// the parser API, but M6 batch 1 does not verify or decrypt.
+// Names the encryption family and the blocker that remains for it. RC4
+// CryptoAPI decryption is implemented; XOR and basic RC4 still reject.
 std::string FilePassMessage(const FilePassInfo& info,
                             const ParseOptions& options) {
   std::string message = "workbook is encrypted (FILEPASS ";
-  if (info.encryption_type == kFilePassXor) {
-    message += "wEncryptionType 0x0000: XOR obfuscation)";
-  } else if (info.version_major == kRc4BasicMajor) {
-    message +=
-        std::format("wEncryptionType 0x0001, RC4 version 0x{:04X}.0x{:04X})",
-                    info.version_major, info.version_minor);
-  } else {
-    message += std::format(
-        "wEncryptionType 0x0001, RC4 CryptoAPI version 0x{:04X}.0x{:04X})",
-        info.version_major, info.version_minor);
+  switch (info.family) {
+    case EncryptionFamily::kXor:
+      message += "wEncryptionType 0x0000: XOR obfuscation)";
+      break;
+    case EncryptionFamily::kRc4Basic:
+      message +=
+          std::format("wEncryptionType 0x0001, RC4 version 0x{:04X}.0x{:04X})",
+                      info.version_major, info.version_minor);
+      break;
+    case EncryptionFamily::kRc4CryptoApi:
+      message += std::format(
+          "wEncryptionType 0x0001, RC4 CryptoAPI version 0x{:04X}.0x{:04X})",
+          info.version_major, info.version_minor);
+      break;
   }
   if (!options.password.has_value()) {
-    message += "; decryption is not supported";
-  } else if (info.encryption_type == kFilePassXor) {
+    message += info.family == EncryptionFamily::kRc4CryptoApi
+                   ? "; a password is required"
+                   : "; decryption is not supported";
+  } else if (info.family == EncryptionFamily::kXor) {
     message += "; password supplied but XOR obfuscation is not supported";
   } else {
-    message += "; password supplied but RC4 decryption is not yet implemented";
+    message += "; password supplied but basic RC4 decryption is not supported";
   }
   return message;
 }
 
+// Applies FILEPASS before record parsing so ciphertext never reaches FONT or
+// FORMAT handlers. nullopt means the stream is plaintext; RC4 CryptoAPI with a
+// correct password returns a decrypted copy that still contains FILEPASS.
+std::expected<std::optional<std::vector<uint8_t>>, Error> DecryptIfNeeded(
+    Bytes stream, const ParseOptions& options) {
+  auto file_pass = ScanFilePass(stream);
+  if (!file_pass) {
+    return std::unexpected(std::move(file_pass.error()));
+  }
+  if (!file_pass->has_value()) {
+    return std::optional<std::vector<uint8_t>>{};
+  }
+  const FilePassInfo& info = **file_pass;
+  if (info.family != EncryptionFamily::kRc4CryptoApi ||
+      !options.password.has_value()) {
+    return std::unexpected(Error{FilePassMessage(info, options)});
+  }
+  if (!VerifyRc4CryptoApiPassword(info.crypto_api, *options.password)) {
+    return std::unexpected(Error{"workbook password is incorrect"});
+  }
+  auto decrypted =
+      DecryptRc4CryptoApi(stream, info.crypto_api, *options.password);
+  if (!decrypted) {
+    return std::unexpected(std::move(decrypted.error()));
+  }
+  return std::optional<std::vector<uint8_t>>{std::move(*decrypted)};
+}
+
 }  // namespace
+
+std::expected<model::Workbook, Error> ParseGlobalsPlain(Bytes stream);
 
 std::expected<model::Workbook, Error> ParseGlobals(
     Bytes stream, const ParseOptions& options) {
+  auto decrypted = DecryptIfNeeded(stream, options);
+  if (!decrypted) {
+    return std::unexpected(std::move(decrypted.error()));
+  }
+  const Bytes work = decrypted->has_value() ? Bytes(**decrypted) : stream;
+  return ParseGlobalsPlain(work);
+}
+
+std::expected<model::Workbook, Error> ParseGlobalsPlain(Bytes stream) {
   RecordStream records(stream);
   auto first = records.Next();
   if (!first) {
@@ -703,16 +656,6 @@ std::expected<model::Workbook, Error> ParseGlobals(
     }
   }
 
-  // Encryption is detected before record parsing so encrypted payloads never
-  // reach FONT/FORMAT handlers and surface as misleading bounds errors.
-  auto file_pass = ScanFilePass(stream);
-  if (!file_pass) {
-    return std::unexpected(std::move(file_pass.error()));
-  }
-  if (file_pass->has_value()) {
-    return std::unexpected(Error{FilePassMessage(**file_pass, options)});
-  }
-
   model::Workbook workbook;
   bool has_sst = false;
   std::optional<Record> pending;
@@ -734,6 +677,10 @@ std::expected<model::Workbook, Error> ParseGlobals(
       break;
     }
     switch (rec.id) {
+      case kRecFilePass:
+        // Decryption happened before parsing; the marker carries no workbook
+        // state. Encrypted streams keep the record so offsets stay stable.
+        break;
       case kRecCodepage: {
         if (rec.data.size() < 2) {
           return std::unexpected(
@@ -897,11 +844,18 @@ std::expected<model::Workbook, Error> ParseGlobals(
 
 std::expected<model::Workbook, Error> ParseWorkbook(
     Bytes stream, const ParseOptions& options) {
-  auto workbook = ParseGlobals(stream, options);
+  // Decrypt once so the globals walk and every sheet offset see the same
+  // plaintext buffer.
+  auto decrypted = DecryptIfNeeded(stream, options);
+  if (!decrypted) {
+    return std::unexpected(std::move(decrypted.error()));
+  }
+  const Bytes work = decrypted->has_value() ? Bytes(**decrypted) : stream;
+  auto workbook = ParseGlobalsPlain(work);
   if (!workbook) {
     return workbook;
   }
-  auto calc = ParseCalcSettings(stream);
+  auto calc = ParseCalcSettings(work);
   if (!calc) {
     return std::unexpected(std::move(calc.error()));
   }
@@ -910,7 +864,7 @@ std::expected<model::Workbook, Error> ParseWorkbook(
     if (!model::IsWritable(sheet.type)) {
       continue;
     }
-    auto data = ParseSheet(stream, sheet.boundsheet_pos);
+    auto data = ParseSheet(work, sheet.boundsheet_pos);
     if (!data) {
       return std::unexpected(std::move(data.error()));
     }
