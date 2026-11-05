@@ -120,6 +120,16 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_api miniz GTest::gtest_main)
   gtest_discover_tests(m7_api_test)
 
+  # CLI gate: runs the real binary as a subprocess and reads the package it
+  # writes back through the zip helper.
+  add_executable(m7_cli_test m7_cli_test.cc cfb_test_util.cc)
+  target_link_libraries(m7_cli_test
+                        PRIVATE xlscraft_model miniz GTest::gtest_main)
+  target_compile_definitions(m7_cli_test
+                             PRIVATE XLSCRAFT_CLI_BIN="$<TARGET_FILE:xlscraft>")
+  add_dependencies(m7_cli_test xlscraft)
+  gtest_discover_tests(m7_cli_test)
+
   # Real-world corpus gate: drives the library chain over Apache POI HSSF
   # .xls samples kept outside the repo (see REPORT.md). test-only driver; the
   # user-facing CLI arrives in M7.
