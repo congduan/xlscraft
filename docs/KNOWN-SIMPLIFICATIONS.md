@@ -550,34 +550,40 @@ This is a scope boundary, not a parser defect.
 **Plan:** out of scope; a future version can detect `Book` and reject with a
 version-specific message.
 
-### Encryption is detected before record parsing (M5, classified in M6 batch 1)
+### XOR obfuscation and basic RC4 are classified but not decrypted
 
 `xor-encryption-abc.xls` is XOR-obfuscated. FILEPASS is detected by a pre-scan
 of the globals substream, so conversion rejects before ciphertext reaches the
 FONT parser and surfaces as a misleading `FONT name out of bounds`.
 
-The pre-scan now reads the FILEPASS family ([MS-XLS] §2.4.117): XOR
+The pre-scan reads the FILEPASS family ([MS-XLS] §2.4.117): XOR
 (`wEncryptionType` 0x0000) and RC4 (0x0001) get separate messages, and the RC4
 `EncryptionVersionInfo.vMajor` ([MS-OFFCRYPTO] §2.3.5.1/§2.3.6.1) separates
 basic RC4 (0x0001) from RC4 CryptoAPI (0x0002-0x0004). Messages carry the
-family, the `wEncryptionType` value and, for RC4, the version, for example:
+family, the `wEncryptionType` value and, for RC4, the version.
 
-```
-workbook is encrypted (FILEPASS wEncryptionType 0x0001, RC4 CryptoAPI version 0x0002.0x0002); decryption is not supported
-```
+RC4 CryptoAPI is decrypted (M6 batch 2): the SHA-1 verifier is checked and the
+Workbook stream is decrypted in 1024-byte key blocks ([MS-OFFCRYPTO] §2.3.5.2,
+[MS-XLS] §2.2.10). The remaining gaps are:
 
-`ParseOptions::password` is wired through `ParseGlobals`/`ParseWorkbook`. A
-supplied password (an empty string counts) changes the tail to
-`password supplied but RC4 decryption is not yet implemented` for RC4, or
-`password supplied but XOR obfuscation is not supported` for XOR. No
-de-obfuscation or decryption is attempted; only the FILEPASS header prefix is
-read, not the EncryptionHeader/EncryptionVerifier body. The user-facing CLI is
-M7, so there is no `--password` flag yet — the parse API is the plumbing
-boundary the CLI will call.
+- XOR obfuscation and basic RC4 (1.1) still reject. With a password the tail
+  is `password supplied but XOR obfuscation is not supported` or
+  `password supplied but basic RC4 decryption is not supported`; without one
+  it is `decryption is not supported`.
+- RC4 CryptoAPI without a password reports `a password is required`. A wrong
+  password (including the empty string) reports
+  `workbook password is incorrect` before any record is decrypted.
+- Only the Workbook stream is decrypted. Header/verifier parsing accepts the
+  RC4 (`AlgID` 0x6801) and SHA-1 (`AlgIDHash` 0x8004 or 0) combination, salt
+  size 16 and a 20-byte verifier hash; other combinations are corruption.
+  Document-property encryption streams are not read because conversion never
+  consumes them.
+- The user-facing CLI is M7, so there is no `--password` flag yet; the parse
+  API is the plumbing boundary the CLI will call.
 
 **Plan:** detection landed in M5, family classification and password plumbing
-in M6 batch 1. RC4 CryptoAPI password verification and stream decryption are
-M6 batch 2.
+in M6 batch 1, RC4 CryptoAPI decryption in M6 batch 2. XOR and basic RC4
+remain open.
 
 ### Non-finite cached values map to #NUM! (M5)
 
