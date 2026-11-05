@@ -270,11 +270,30 @@ TEST(M1GlobalsTest, FilePassIsDetectedBeforeEncryptedRecords) {
   // The FONT record before FILEPASS is deliberately malformed. A sequential
   // parser would report "FONT record too short"; the pre-scan must name
   // encryption instead, because everything after FILEPASS is ciphertext.
+  Bytes file_pass;
+  Put16(file_pass, 0x0001);  // wEncryptionType: RC4
+  Put16(file_pass, 0x0002);  // version 2.2: RC4 CryptoAPI
+  Put16(file_pass, 0x0002);
+  Put32(file_pass, 0x00000004);             // flags dword
+  Put32(file_pass, 32);                     // EncryptionHeader size
+  Put32(file_pass, 0x00000004);             // EncryptionHeader.Flags
+  Put32(file_pass, 0);                      // SizeExtra
+  Put32(file_pass, 0x00006801);             // AlgID: RC4
+  Put32(file_pass, 0x00008004);             // AlgIDHash: SHA-1
+  Put32(file_pass, 128);                    // KeySize
+  Put32(file_pass, 1);                      // ProviderType
+  Put32(file_pass, 0);                      // Reserved1
+  Put32(file_pass, 0);                      // Reserved2
+  Put32(file_pass, 16);                     // SaltSize
+  file_pass.resize(file_pass.size() + 16);  // Salt
+  file_pass.resize(file_pass.size() + 16);  // EncryptedVerifier
+  Put32(file_pass, 20);                     // VerifierHashSize
+  file_pass.resize(file_pass.size() + 20);  // EncryptedVerifierHash
+
   Bytes stream;
   Rec(stream, kRecBof, Bof());
   Rec(stream, kRecFont, Bytes{0x00});
-  // FILEPASS wEncryptionType 0x0001 (RC4), CryptoAPI version 2.2.
-  Rec(stream, kRecFilePass, Bytes{0x01, 0x00, 0x02, 0x00, 0x02, 0x00});
+  Rec(stream, kRecFilePass, file_pass);
   Rec(stream, kRecEof, Bytes{});
 
   auto workbook = ParseGlobals(stream);
