@@ -113,6 +113,13 @@ if(XLSCRAFT_BUILD_TESTS)
                         PRIVATE xlscraft_base xlscraft_xls GTest::gtest_main)
   gtest_discover_tests(m6_crypto_test)
 
+  # C API gate: every assertion goes through the extern "C" surface in
+  # src/api/api.h; the test-only helpers build the CFB/BIFF8 inputs.
+  add_executable(m7_api_test m7_api_test.cc cfb_test_util.cc)
+  target_link_libraries(m7_api_test
+                        PRIVATE xlscraft_api miniz GTest::gtest_main)
+  gtest_discover_tests(m7_api_test)
+
   # Real-world corpus gate: drives the library chain over Apache POI HSSF
   # .xls samples kept outside the repo (see REPORT.md). test-only driver; the
   # user-facing CLI arrives in M7.
