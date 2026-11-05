@@ -574,7 +574,9 @@ Workbook stream is decrypted in 1024-byte key blocks ([MS-OFFCRYPTO] §2.3.5.2,
   password (including the empty string) reports
   `workbook password is incorrect` before any record is decrypted.
 - Only the Workbook stream is decrypted. Header/verifier parsing accepts the
-  RC4 (`AlgID` 0x6801) and SHA-1 (`AlgIDHash` 0x8004 or 0) combination, salt
+  RC4 (`AlgID` 0x6801) and SHA-1 (`AlgIDHash` 0x8004; per [MS-OFFCRYPTO]
+  §2.3.5.1 the `EncryptionHeader.Flags` fCryptoAPI bit MUST be set and 0 is
+  not an accepted `AlgIDHash` alias in the BIFF8 profile) combination, salt
   size 16 and a 20-byte verifier hash; other combinations are corruption.
   Document-property encryption streams are not read because conversion never
   consumes them.

@@ -56,6 +56,15 @@ inline int16_t S16(Bytes b, size_t p) {
   return static_cast<int16_t>(U16(b, p));
 }
 
+// Big-endian 32-bit read. The only consumer is SHA-1 (FIPS 180-4 words are
+// big-endian), which lives in base too, so the byte order still has a single
+// home.
+inline uint32_t BE32(Bytes b, size_t p) {
+  return static_cast<uint32_t>(b[p]) << 24 |
+         static_cast<uint32_t>(b[p + 1]) << 16 |
+         static_cast<uint32_t>(b[p + 2]) << 8 | static_cast<uint32_t>(b[p + 3]);
+}
+
 }  // namespace xlscraft::base
 
 #endif  // SRC_BASE_BINARY_H_

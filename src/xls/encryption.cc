@@ -62,12 +62,14 @@ constexpr uint16_t kRc4CryptoApiMinor = 0x0002;
 constexpr size_t kFilePassHeaderSizeOffset = 10;
 constexpr size_t kFilePassHeaderOffset = 14;
 constexpr size_t kEncryptionHeaderMinSize = 32;
+constexpr size_t kEncryptionHeaderFlagsOffset = 0;
 constexpr size_t kEncryptionHeaderAlgIdOffset = 8;
 constexpr size_t kEncryptionHeaderAlgHashOffset = 12;
 constexpr size_t kEncryptionHeaderKeySizeOffset = 16;
 constexpr uint32_t kAlgIdRc4 = 0x00006801;
 constexpr uint32_t kAlgIdHashSha1 = 0x00008004;
-constexpr uint32_t kAlgIdHashDefault = 0x00000000;
+// [MS-OFFCRYPTO] §2.3.5.1: fCryptoAPI is the only supported header flavour.
+constexpr uint32_t kHeaderFlagCryptoApi = 0x00000004;
 constexpr uint32_t kDefaultKeyBits = 40;
 constexpr uint32_t kMaxKeyBits = 128;
 constexpr uint32_t kKeyBitsMultiple = 8;
@@ -178,12 +180,20 @@ std::expected<Rc4CryptoApiInfo, Error> ParseCryptoApiInfo(Bytes data,
         ErrorAt("FILEPASS RC4 CryptoAPI header is out of bounds", offset));
   }
   const Bytes header = data.subspan(kFilePassHeaderOffset, header_size);
+  // [MS-OFFCRYPTO] §2.3.5.1: fCryptoAPI must be set; no other header flavour
+  // is defined for BIFF8.
+  if ((base::U32(header, kEncryptionHeaderFlagsOffset) &
+       kHeaderFlagCryptoApi) == 0) {
+    return std::unexpected(
+        ErrorAt("FILEPASS RC4 CryptoAPI header is not fCryptoAPI", offset));
+  }
   if (base::U32(header, kEncryptionHeaderAlgIdOffset) != kAlgIdRc4) {
     return std::unexpected(
         ErrorAt("FILEPASS RC4 CryptoAPI AlgID is not RC4", offset));
   }
-  const uint32_t alg_hash = base::U32(header, kEncryptionHeaderAlgHashOffset);
-  if (alg_hash != kAlgIdHashDefault && alg_hash != kAlgIdHashSha1) {
+  // §2.3.5.1 pins AlgIDHash to SHA-1; §2.3.2's AlgIDHash=0 alias applies
+  // only to the generic EncryptionHeader and is overridden here.
+  if (base::U32(header, kEncryptionHeaderAlgHashOffset) != kAlgIdHashSha1) {
     return std::unexpected(
         ErrorAt("FILEPASS RC4 CryptoAPI AlgIDHash is not SHA-1", offset));
   }

@@ -106,6 +106,12 @@ Bytes XorFilePass() {
   return payload;
 }
 
+Bytes Put32ToBytes(uint32_t value) {
+  Bytes out;
+  Put32(out, value);
+  return out;
+}
+
 Bytes BasicRc4FilePass() {
   Bytes payload;
   Put16(payload, kFilePassRc4);
@@ -444,6 +450,87 @@ TEST(M6EncryptionTest, MalformedCryptoApiHeaderIsCorruption) {
   EXPECT_NE(workbook.error().message.find("AlgID is not RC4"),
             std::string::npos)
       << workbook.error().message;
+}
+
+TEST(M6EncryptionTest, HeaderWithoutCryptoApiFlagIsRejected) {
+  // [MS-OFFCRYPTO] §2.3.5.1 requires the fCryptoAPI flag (0x4) in the
+  // EncryptionHeader flags dword; a header without it is not a BIFF8
+  // RC4 CryptoAPI payload.
+  Bytes payload = CryptoApiFilePass();
+  // EncryptionHeader starts at payload offset 14: wEncryptionType(2) +
+  // EncryptionVersionInfo(4) + outer Flags copy(4) + HeaderSize(4).
+  constexpr size_t kFlagsOffset = 14;
+  payload[kFlagsOffset] &= ~0x04;  // clear fCryptoAPI, keep other bits
+  auto workbook = ParseGlobals(GlobalsWith(payload), WithPassword(kPassword));
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("fCryptoAPI"), std::string::npos)
+      << workbook.error().message;
+}
+
+TEST(M6EncryptionTest, NonSha1AlgIdHashIsRejected) {
+  // §2.3.5.1 pins AlgIDHash to 0x00008004 (SHA-1); 0 is not an alias.
+  Bytes payload = CryptoApiFilePass();
+  constexpr size_t kAlgHashOffset = 14 + 12;
+  payload[kAlgHashOffset] = 0;
+  payload[kAlgHashOffset + 1] = 0;
+  payload[kAlgHashOffset + 2] = 0;
+  payload[kAlgHashOffset + 3] = 0;
+  auto workbook = ParseGlobals(GlobalsWith(payload), WithPassword(kPassword));
+  ASSERT_FALSE(workbook.has_value());
+  EXPECT_NE(workbook.error().message.find("AlgIDHash is not SHA-1"),
+            std::string::npos)
+      << workbook.error().message;
+}
+
+TEST(M6EncryptionTest, PlaintextRecordsBypassEncryptionButConsumeKeystream) {
+  // [MS-XLS] §2.2.10: the seven plaintext records keep their payloads while
+  // the keystream still advances. Cover the five records the golden stream
+  // does not include; a NUMBER after them proves the stream position carried
+  // correctly across their unencrypted payloads.
+  const auto build_plain = [](uint32_t sheet_pos) {
+    Bytes stream;
+    Rec(stream, kRecBof, Bof());
+    Rec(stream, kRecFilePass, FromHex(kGoldenFilePassHex));
+    Rec(stream, kRecUserExcl, Put32ToBytes(0x00000001));
+    Rec(stream, kRecFileLock, Put32ToBytes(0x00000002));
+    Rec(stream, kRecInterfaceHdr, Put32ToBytes(0x00000409));
+    Rec(stream, kRecRrdInfo, Bytes(8, 0x11));
+    Rec(stream, kRecRrdHead, Bytes(8, 0x22));
+    Rec(stream, kRecBoundSheet, BoundSheetCompressed(sheet_pos, 0, "S"));
+    Rec(stream, kRecEof, Bytes{});
+    return stream;
+  };
+  const auto sheet_pos = static_cast<uint32_t>(build_plain(0).size());
+  Bytes stream = build_plain(sheet_pos);
+  Rec(stream, kRecBof, SheetBof());
+  Rec(stream, kRecNumber, NumberCell(0, 0, 0, 42.0));
+  Rec(stream, kRecEof, Bytes{});
+
+  const Bytes cipher = EncryptForTest(stream, GoldenInfo(), kPassword);
+
+  // The five plaintext records must keep their payloads byte-exact while
+  // still consuming keystream: decrypting the whole stream with the same
+  // parameters and comparing against the plaintext input pins this directly.
+  auto decrypted = DecryptRc4CryptoApi(cipher, GoldenInfo(), kPassword);
+  ASSERT_TRUE(decrypted.has_value()) << decrypted.error().message;
+  constexpr size_t kRecordHeaderSize = 4;  // id:u16 + cb:u16
+  const size_t plain_prefix =
+      kRecordHeaderSize * 5 + (8 + 8 + 4 + 4 + 2);  // 5 headers + payloads
+  ASSERT_EQ(decrypted->size(), stream.size());
+  EXPECT_EQ(std::vector<uint8_t>(decrypted->begin(),
+                                 decrypted->begin() + plain_prefix),
+            std::vector<uint8_t>(stream.begin(), stream.begin() + plain_prefix))
+      << "plaintext records must not be XORed with the keystream";
+
+  auto workbook = ParseWorkbook(cipher, WithPassword(kPassword));
+  ASSERT_TRUE(workbook.has_value()) << workbook.error().message;
+  ASSERT_EQ(workbook->sheets.size(), 1u);
+  EXPECT_EQ(workbook->sheets[0].name, "S");
+  ASSERT_EQ(workbook->sheets[0].cells.size(), 1u);
+  ASSERT_TRUE(std::holds_alternative<model::Number>(
+      workbook->sheets[0].cells[0].value));
+  EXPECT_DOUBLE_EQ(
+      std::get<model::Number>(workbook->sheets[0].cells[0].value).value, 42.0);
 }
 
 }  // namespace

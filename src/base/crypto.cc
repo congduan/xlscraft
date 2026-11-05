@@ -23,6 +23,8 @@
 #include <span>
 #include <utility>
 
+#include "base/binary.h"
+
 namespace xlscraft::base {
 namespace {
 
@@ -31,17 +33,10 @@ constexpr size_t kSha1DigestSize = 20;
 constexpr size_t kSha1WordsPerBlock = 16;
 constexpr size_t kSha1Rounds = 80;
 
-uint32_t ReadBigEndian32(Bytes bytes, size_t offset) {
-  return static_cast<uint32_t>(bytes[offset]) << 24 |
-         static_cast<uint32_t>(bytes[offset + 1]) << 16 |
-         static_cast<uint32_t>(bytes[offset + 2]) << 8 |
-         static_cast<uint32_t>(bytes[offset + 3]);
-}
-
 void Sha1Block(std::array<uint32_t, 5>& state, Bytes block) {
   std::array<uint32_t, kSha1Rounds> schedule{};
   for (size_t i = 0; i < kSha1WordsPerBlock; ++i) {
-    schedule[i] = ReadBigEndian32(block, i * 4);
+    schedule[i] = BE32(block, i * 4);
   }
   for (size_t i = kSha1WordsPerBlock; i < kSha1Rounds; ++i) {
     schedule[i] = std::rotl(
