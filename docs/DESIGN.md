@@ -249,13 +249,34 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   malloc-owned buffer released with `xlscraft_free`. Failures map to five
   stable status codes, and allocation failures are caught at the boundary so
   no exception crosses `extern "C"`. `M7ApiTest.*`.
-- ☐ library-only build (WASM/mobile)
-- ☐ three-platform CI (linux-gcc / macos-clang / windows-msvc)
+- ✅ library-only build (WASM/mobile): `-DXLSCRAFT_BUILD_CLI=OFF
+  -DXLSCRAFT_BUILD_TESTS=OFF` configures and builds `xlscraft_api` plus its
+  static dependencies, with no CLI target and no googletest download. Run on
+  linux-gcc in M7 batch 2 and gated by the `library-only` CI job on all three
+  platforms. `src/cli/` still holds only a stub `add_subdirectory`, so today
+  the switch proves the option wiring and the library targets rather than the
+  absence of a linked binary; the same job covers the real CLI when it lands.
+  No WASM or mobile toolchain is exercised yet — the gate is the desktop
+  three-platform build.
+- ✅ three-platform CI (linux-gcc / macos-clang / windows-msvc):
+  `.github/workflows/build-matrix.yml` runs `build-test` (configure → build →
+  `ctest`) and `library-only` on `ubuntu-24.04`, `macos-15` and
+  `windows-latest`. The two LibreOffice-dependent cases skip on runners
+  without Calc: `M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook` and
+  `corpus_hssf_smoke` (missing corpus directory).
 
 ### 6.8 Real-world corpus gate
-- ☐ POI HSSF test data smoke
-- ☐ GOVDOCS1 xls.zip smoke
-- ☐ text-consistency gate (xlsx → csv vs xls → csv via LibreOffice)
+- ✅ POI HSSF test data smoke: `corpus_hssf_smoke` runs the library chain over
+  100 real-Excel Apache POI HSSF `.xls` files staged outside the repo
+  (`XLSCRAFT_CORPUS_DIR`); hard gates are zero crashes, ≥ 50 files and
+  ≥ 60 % converted. Baseline: 67 converted / 33 rejected / 0 crashes
+  (REPORT.md). Exits 77 so CTest reports *skipped* when the corpus is absent.
+- ☐ GOVDOCS1 xls.zip smoke — not implemented; see KNOWN-SIMPLIFICATIONS.
+- ◐ text-consistency gate (xlsx → csv vs xls → csv via LibreOffice):
+  implemented for one synthetic workbook
+  (`M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook`, which probes for
+  Calc and skips when absent); corpus-wide CSV parity is still open. See
+  KNOWN-SIMPLIFICATIONS.
 
 ### 6.9 Sheet views and print layout (M4 batch B)
 - ✅ WINDOW2 (0x023E) display flags → `<sheetView showGridLines>` /

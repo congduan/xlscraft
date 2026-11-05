@@ -664,3 +664,37 @@ are fixed. New optional inputs require a new function or a new options
 structure; changing the existing layout would be a source and ABI break.
 The API also expects a complete CFB-wrapped BIFF8 Workbook stream: raw BIFF
 record streams and pre-BIFF8 versions are rejected rather than sniffed.
+
+## Corpus gate debts (M7 batch 2, 2026-11-05)
+
+DESIGN §6.8 lists three real-world gates. Only the Apache POI HSSF smoke is
+wired into CTest (`corpus_hssf_smoke`); the other two are recorded here so the
+gap is visible instead of implied by the checkboxes.
+
+### GOVDOCS1 `xls.zip` smoke is not wired up
+
+The POI corpus is staged by hand outside the repo, and `tests/corpus_smoke.py`
+takes the directory from `XLSCRAFT_CORPUS_DIR` (default
+`/home/ubuntu/xlscraft-corpus/poi-hssf`) and exits 77 when it is missing. No
+equivalent harness exists for the GOVDOCS1 archive, so the second corpus gate
+cannot run in CI or on a fresh checkout. The archive's `.xls` subset is
+reached through its `by_type` index, the same staging shape doccraft uses for
+its external corpora.
+
+**Plan:** reuse `corpus_smoke.py` as the driver with a second corpus root,
+stage the GOVDOCS1 `.xls` subset the same way as POI, and register a separate
+CTest entry with the same skip code. Deferred in M7 batch 2 because the
+download is manual and large; the gate is only meaningful with the archive
+staged.
+
+### Text consistency is proven on one workbook, not on a corpus
+
+`M3EndToEndTest.LibreOfficeCsvMatchesTheSourceWorkbook` converts a synthetic
+`.xls`, re-reads both the source and the `.xlsx` through LibreOffice, and
+compares the CSVs. It probes for Calc first and skips where the package is
+missing, so the check silently disappears on CI runners. Corpus-level parity
+(converted `.xlsx` vs source `.xls` over the 100 POI files) is not automated,
+and the existing suites assert IR fields and sheet XML fragments instead.
+
+**Plan:** extend the same soffice probe to the corpus driver and diff CSVs
+per file, keeping the skip code for hosts without Calc.
