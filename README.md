@@ -35,6 +35,50 @@ ctest --test-dir build --output-on-failure
 See [AGENTS.md](AGENTS.md) for the full development manual and
 [DESIGN.md](docs/DESIGN.md) for the architecture and milestone plan.
 
+## Embedding (C API)
+
+`src/api/api.h` is a pure C99 surface with no file IO: hand it a whole `.xls`
+image in memory and it returns a malloc-owned `.xlsx` package.
+
+```c
+#include <stdio.h>
+
+#include "api/api.h"
+
+int convert(const uint8_t* xls, size_t xls_size) {
+  uint8_t* xlsx = NULL;
+  size_t xlsx_size = 0;
+  char err[256];
+
+  /* options may be NULL; a password is passed as UTF-8 in
+     xlscraft_options::password. */
+  int status = xlscraft_convert(xls, xls_size, NULL, &xlsx, &xlsx_size, err,
+                                sizeof err);
+  if (status != XLSCRAFT_OK) {
+    fprintf(stderr, "xlscraft: %s\n", err);
+    return status;
+  }
+
+  /* Write xlsx/xlsx_size wherever it belongs, then release the buffer. */
+  xlscraft_free(xlsx);
+  return XLSCRAFT_OK;
+}
+```
+
+Build the library without the CLI or the test suite and link `xlscraft_api`:
+
+```bash
+cmake -B build -DXLSCRAFT_BUILD_CLI=OFF -DXLSCRAFT_BUILD_TESTS=OFF
+cmake --build build -j
+```
+
+The target carries its own include directory (`src/`) and links the
+`xlscraft_cfb` / `xlscraft_xls` / `xlscraft_xlsx` static libraries, so
+`target_link_libraries(app PRIVATE xlscraft_api)` is enough. Failure details
+travel only through `err_buf`; the five status codes in `api.h` are ABI-stable.
+Every buffer is caller-owned on input and `xlscraft_free`-owned on output, and
+no C++ exception crosses the boundary.
+
 ## License
 
 [Apache-2.0](LICENSE). Parser follows
