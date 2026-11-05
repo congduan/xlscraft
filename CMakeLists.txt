@@ -32,6 +32,31 @@ else()
   endif()
 endif()
 
+# Formatting gate from AGENTS.md. clang-format is a developer tool, not a
+# build dependency: the targets exist in every configuration but fail loudly
+# when the tool is missing rather than pretending the sources are clean.
+find_program(XLSCRAFT_CLANG_FORMAT_EXE NAMES clang-format)
+if(XLSCRAFT_CLANG_FORMAT_EXE)
+  file(GLOB_RECURSE XLSCRAFT_FORMAT_SOURCES CONFIGURE_DEPENDS
+       "${CMAKE_SOURCE_DIR}/src/*.cc" "${CMAKE_SOURCE_DIR}/src/*.h"
+       "${CMAKE_SOURCE_DIR}/tests/*.cc" "${CMAKE_SOURCE_DIR}/tests/*.h")
+  add_custom_target(format-check
+    COMMAND ${XLSCRAFT_CLANG_FORMAT_EXE} --dry-run --Werror
+            ${XLSCRAFT_FORMAT_SOURCES}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Checking source formatting with clang-format")
+  add_custom_target(format
+    COMMAND ${XLSCRAFT_CLANG_FORMAT_EXE} -i ${XLSCRAFT_FORMAT_SOURCES}
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Formatting sources with clang-format")
+else()
+  add_custom_target(format-check
+    COMMAND ${CMAKE_COMMAND} -E echo
+            "format-check: clang-format not found on PATH"
+    COMMAND ${CMAKE_COMMAND} -E false
+    COMMENT "Checking source formatting with clang-format")
+endif()
+
 include(FetchContent)
 # miniz 3.0.2 declares cmake_minimum_required(VERSION 3.0), which CMake >= 4
 # rejects (compatibility with < 3.5 removed). CMAKE_POLICY_VERSION_MINIMUM is
