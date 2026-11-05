@@ -8,9 +8,9 @@ with no runtime dependencies.
 Sibling of [doccraft](https://github.com/congduan/doccraft) (.doc → .docx):
 same architecture, same quality gates, same discipline.
 
-> **Status: pre-release (M0).** The design and quality plan are complete
-> ([DESIGN.md](docs/DESIGN.md)); record-level parsing lands milestone by
-> milestone. See the milestone table for the roadmap.
+> **Status: pre-release (M7).** The conversion layers, the C API and the CLI
+> are in place; release engineering is the remaining milestone work. See the
+> milestone table in [DESIGN.md](docs/DESIGN.md) for the roadmap.
 
 ## Goals
 
@@ -34,6 +34,26 @@ ctest --test-dir build --output-on-failure
 
 See [AGENTS.md](AGENTS.md) for the full development manual and
 [DESIGN.md](docs/DESIGN.md) for the architecture and milestone plan.
+
+## Command line
+
+The build produces `build/src/cli/xlscraft`:
+
+```bash
+# Writes report.xlsx next to report.xls.
+xlscraft convert report.xls
+
+# Explicit output path and a workbook password.
+xlscraft convert -o out/report.xlsx --password secret report.xls
+
+# Workbook summary; writes nothing.
+xlscraft inspect report.xls
+```
+
+`convert` is quiet on success; `-v` prints one statistics line. Failures print
+one line on stderr and exit non-zero (2 for bad usage, 1 for file or
+conversion errors). `inspect` reports the sheet table and the bounding box of
+the decoded cells; `-v` adds style and workbook-level counts.
 
 ## Embedding (C API)
 

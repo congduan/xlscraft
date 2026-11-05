@@ -236,11 +236,11 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   `M6EncryptionTest.*`, `M6CryptoSha1Test.*`, `M6CryptoRc4Test.*`,
   `M6CryptoKeyDerivationTest.*`.
 - ☐ XOR obfuscation and basic RC4 (1.1) decryption: both are classified and
-  rejected with a family-specific message. The user-facing CLI lands in M7,
-  so no `--password` flag exists yet; the parse API is the boundary it will
-  call. See KNOWN-SIMPLIFICATIONS.
+  rejected with a family-specific message. The CLI forwards `--password` to
+  `ParseOptions`; encrypted workbooks outside RC4 CryptoAPI still fail with
+  the family-specific message. See KNOWN-SIMPLIFICATIONS.
 
-### 6.7 Embedding & platforms
+### 6.7 Embedding, CLI & platforms
 - ✅ C API (buffer in/out): `src/api/api.h` is a pure C surface around the
   existing library chain (`CfbReader` → `ParseWorkbook` → `Write`).
   `xlscraft_convert` takes the whole `.xls` image in memory, an optional
@@ -249,15 +249,21 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
   malloc-owned buffer released with `xlscraft_free`. Failures map to five
   stable status codes, and allocation failures are caught at the boundary so
   no exception crosses `extern "C"`. `M7ApiTest.*`.
+- ✅ CLI (`src/cli/main.cc` → `build/src/cli/xlscraft`): `convert` reads a
+  file, runs the same `CfbReader` → `ParseWorkbook` → `Write` chain, and
+  writes the package next to the input (or to `-o`); `--password` forwards to
+  `ParseOptions::password` and `-v` prints one statistics line. `inspect`
+  prints the workbook summary from the IR (sheet count, per-sheet name, type,
+  visibility, decoded-cell bounding box and cell count, totals) and writes
+  nothing. Failures are one line on stderr with a non-zero exit status (2 for
+  usage, 1 for file, parse or write failures); the success path is silent
+  apart from parser warnings. `M7CliTest.*`.
 - ✅ library-only build (WASM/mobile): `-DXLSCRAFT_BUILD_CLI=OFF
   -DXLSCRAFT_BUILD_TESTS=OFF` configures and builds `xlscraft_api` plus its
-  static dependencies, with no CLI target and no googletest download. Run on
-  linux-gcc in M7 batch 2 and gated by the `library-only` CI job on all three
-  platforms. `src/cli/` still holds only a stub `add_subdirectory`, so today
-  the switch proves the option wiring and the library targets rather than the
-  absence of a linked binary; the same job covers the real CLI when it lands.
-  No WASM or mobile toolchain is exercised yet — the gate is the desktop
-  three-platform build.
+  static dependencies, with no CLI target and no googletest download. The
+  `library-only` CI job gates this on all three platforms, and the real CLI
+  is exercised by `M7CliTest` in the `build-test` job. No WASM or mobile
+  toolchain is exercised yet — the gate is the desktop three-platform build.
 - ✅ three-platform CI (linux-gcc / macos-clang / windows-msvc):
   `.github/workflows/build-matrix.yml` runs `build-test` (configure → build →
   `ctest`) and `library-only` on `ubuntu-24.04`, `macos-15` and
@@ -305,7 +311,7 @@ Legend: ✅ asserted by a sample, ◐ partial, ☐ pending, N/A with reason.
 | M4 | full styles (fills/borders/numfmt/geometry), merges | visual compare vs LibreOffice |
 | M5 | robustness (fuzz, corruption gates), record coverage ledger | fuzz corpus green |
 | M6 | encryption (RC4 CryptoAPI) | password round-trip |
-| M7 | C API, library build, release engineering | v0.9.0 tag + release archives |
+| M7 | C API, CLI, library build, release engineering | v0.9.0 tag + release archives |
 
 ## 8. Quality gates (same as doccraft)
 

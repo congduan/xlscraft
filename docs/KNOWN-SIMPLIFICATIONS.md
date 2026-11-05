@@ -698,3 +698,38 @@ and the existing suites assert IR fields and sheet XML fragments instead.
 
 **Plan:** extend the same soffice probe to the corpus driver and diff CSVs
 per file, keeping the skip code for hosts without Calc.
+
+## Command line (M7 batch 3, 2026-11-05)
+
+`src/cli/main.cc` is a thin file-IO and diagnostics layer over the same
+library chain the C API uses.
+
+### Passwords travel in argv
+
+`--password` takes its value from the command line, so it is visible in
+process listings and shell history. `--password=` supplies an empty password,
+exactly like `""` at the C API; omitting the flag means "not supplied". No
+interactive prompt or stdin source exists.
+
+**Plan:** add a prompt or stdin mode if a caller needs it; the parse layer
+already accepts the password as data.
+
+### Output is written in place
+
+`convert` refuses to use the input path as output, but it truncates an
+existing output file and writes the package directly. A failure after the
+file is opened (disk full, a special file) can leave a partial `.xlsx`;
+conversion and parse failures happen before the file is created. `-` has no
+special meaning: input and output are always files.
+
+**Plan:** write a sibling temporary file and rename when atomic replacement
+becomes a requirement.
+
+### inspect reports decoded cells, not the Index record
+
+Per-sheet dimensions are the bounding box of the cells the parser produced,
+and a sheet with no cells prints as `empty`. Styled-but-blank rows or columns
+that no cell record covers, and the Index record's row window, do not widen
+the range.
+
+**Plan:** none; the decoded-cell view is the honest one for a summary.
