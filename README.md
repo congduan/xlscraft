@@ -101,7 +101,7 @@ no C++ exception crosses the boundary.
 
 ## License
 
-[Apache-2.0](LICENSE). Parser follows
+[MIT](LICENSE). Parser follows
 [[MS-XLS]](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/)
 and [[MS-CFB]](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/);
 writer targets

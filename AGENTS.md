@@ -60,7 +60,7 @@ ctest --test-dir build --output-on-failure
 ## 4. 代码规范（与 doccraft 一字不差）
 
 Google C++ Style，`.clang-format`/`.clang-tidy`/`CPPLINT.cfg` 机械强制：
-2 空格缩进、80 列、`kConstantName`、`.h`/`.cc`、Apache-2.0 文件头、
+2 空格缩进、80 列、`kConstantName`、`.h`/`.cc`、MIT 文件头（Copyright + SPDX-License-Identifier: MIT）、
 header guard `<PATH>_<FILE>_H_`、include 顺序（相关头→C 系统→C++ 标准→
 third_party→项目）。include 相对仓库根（"xls/record.h"）。
 - 提交前：`cmake --build build --target format-check`。
@@ -72,7 +72,7 @@ third_party→项目）。include 相对仓库根（"xls/record.h"）。
 - 单元制：列宽行高内部统一 twips（1/1440 英寸？不——Excel 用字符宽/点，
   内部统一**点×20 = twip 等效**，写 xlsx 时换算；规则见 model/units.h）。
 - 属性结构用三态"value + *_set flag"。
-- 新文件带 Apache-2.0 头。
+- 新文件带 MIT 头：`// Copyright 2026 The xlscraft Authors. All Rights Reserved.` 空注释行 + `// SPDX-License-Identifier: MIT`。
 - third_party 不改不升级。
 - **传参纪律（doccraft 审计确认的既有水平，不得退化）**：
   `Bytes = std::span<const uint8_t>` 零拷贝视图贯穿解析层；
